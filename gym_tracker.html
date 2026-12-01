@@ -6619,7 +6619,10 @@ function renderCustomSplitBuilder(){
     <div style="display:flex;gap:8px;margin-bottom:18px">${dayOpts}</div>
     <div style="font-size:10px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);margin-bottom:8px">Öncelik</div>
     <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:20px">${prioOpts}</div>
-    <button class="btn btn-acc" style="width:100%" onclick="previewCustomSplit()">Şablon Oluştur →</button>`;
+    <button class="btn btn-acc" style="width:100%" onclick="previewCustomSplit()">Şablon Oluştur →</button>
+    <div style="text-align:center;margin:14px 0;font-size:10px;color:var(--muted)">veya</div>
+    <button class="btn btn-outline" style="width:100%" onclick="startMuscleFirstBuilder()">🎯 Kas Grubu Bazlı Oluştur</button>
+    <p style="font-size:10px;color:var(--muted);margin-top:6px;line-height:1.5">Boş bir haftadan başla: her kas grubuna dokun, hareketi seç, hangi güne ekleneceğini seç - hacim canlı güncellenir.</p>`;
 }
 
 function previewCustomSplit(){
@@ -6629,6 +6632,135 @@ function previewCustomSplit(){
   _woShowAlt = false;
   _woPreviewEditMode = false;
   renderWoWeekTable();
+}
+
+// ── KAS GRUBU BAZLI (manuel/interaktif) SPLİT OLUŞTURMA ──
+// "Kendi Split'imi Oluştur"daki hazır şablon üretiminin ALTERNATİFİ: boş
+// bir haftadan başlanır, kullanıcı bir kas grubuna dokunur, önerilen
+// hareketlerden birini seçer, hangi güne ekleneceğini seçer - hacim kartı
+// (muscleVolumeColor/Label ile "Kas Grubu Analizi" modalındaki AYNI renk
+// dili) her eklemede canlı güncellenir. Üretilen _woSchedule, mevcut
+// renderWoWeekTable/showWoDayDetail/applyCustomSplit akışıyla BİREBİR aynı
+// şekilde devam eder (ince ayar, uygulama hep oradan) - ayrı bir
+// depolama/uygulama yolu YOK, programs[uid]/saveProgram'a aynen akar.
+const MUSCLE_GROUP_ICONS = {
+  pectoral:'💪', lat:'🏋️', rhomboid:'🎯', traps:'🏔️',
+  front_delt:'🔺', side_delt:'🔺', rear_delt:'🔻',
+  biceps:'💪', triceps:'🔱', brachialis:'🤛',
+  quad:'🦵', hamstring:'🦵', glute:'🍑', calves:'🦵', abs:'⚡',
+};
+// CUSTOM_SPLIT_PATTERNS'teki (push/pull/legs/upper/lower/full/rest) rol
+// isimlerinin HANGİSİ olduğu burada önemli değil - sadece 'rest' olup
+// olmadığı (gün tipini belirler); rol adı sadece varsayılan gün etiketi
+// olarak kullanılıyor (ör. "Upper"), kullanıcı istediği hareketi istediği
+// güne ekleyebildiği için gerçek içerik rol ile sınırlı değil.
+function buildBlankScheduleForDays(days){
+  const pattern = CUSTOM_SPLIT_PATTERNS[days] || CUSTOM_SPLIT_PATTERNS[4];
+  return pattern.map((role,i) => role==='rest'
+    ? {day: CUSTOM_SPLIT_WEEK_DAYS[i], type:'rest', name:'Dinlenme', exercises:[]}
+    : {day: CUSTOM_SPLIT_WEEK_DAYS[i], type:'full', name: role.charAt(0).toUpperCase()+role.slice(1), exercises:[]});
+}
+function startMuscleFirstBuilder(){
+  const days = _customBuilderDays || 4;
+  _woSchedule = buildBlankScheduleForDays(days);
+  _woSplitMeta = {id:'custom', name:"Kendi Split'im", tagline:`${days} gün/hafta · kas grubuna dokunup hareket ekle, hazır olunca haftalık takvimden uygula.`, isCustom:true};
+  _woShowAlt = false;
+  _woPreviewEditMode = true;
+  renderMuscleFirstBuilder();
+}
+function renderMuscleFirstBuilder(){
+  const el = document.getElementById('woContent');
+  if(!el) return;
+  const vol = computeMuscleSets(_woSchedule, null);
+  const grid = ANALYSIS_MUSCLE_GROUPS.map(g=>{
+    const sets = (vol[g.id]||{sets:0}).sets;
+    const color = sets ? muscleVolumeColor(sets) : 'var(--border)';
+    return `<button onclick="openMuscleExercisePicker('${g.id}')" style="background:var(--surface2);border:2px solid ${color};border-radius:12px;padding:10px 6px;text-align:center;cursor:pointer">
+      <div style="font-size:20px">${MUSCLE_GROUP_ICONS[g.id]||'💪'}</div>
+      <div style="font-size:10px;font-weight:700;margin-top:4px;color:var(--text);line-height:1.2">${g.label}</div>
+      <div style="font-size:13px;font-weight:700;margin-top:2px;color:${sets?color:'var(--muted)'}">${sets} set</div>
+    </button>`;
+  }).join('');
+  const trainingDayCount = _woSchedule.filter(d=>d.type!=='rest').length;
+  const totalExercises = _woSchedule.reduce((s,d)=>s+(d.exercises||[]).length,0);
+  el.innerHTML = `<button class="btn btn-outline btn-sm" style="margin-bottom:12px" onclick="renderCustomSplitBuilder()">← Vazgeç</button>
+    <h3 style="font-family:'Inter',sans-serif;font-weight:700;font-size:22px;letter-spacing:.5px">🎯 Kas Grubu Bazlı Oluştur</h3>
+    <p style="font-size:11px;color:var(--muted);margin:4px 0 14px;line-height:1.6">Bir kas grubuna dokun, önerilen hareketlerden birini seç, hangi güne ekleneceğini seç. ${trainingDayCount} antrenman günü var, ${totalExercises} hareket eklendi.</p>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px">${grid}</div>
+    <button class="btn btn-outline btn-sm" style="width:100%;margin-bottom:8px" onclick="renderWoWeekTable()">📅 Haftalık Takvimden Düzenle</button>
+    <button class="btn btn-acc" style="width:100%" ${totalExercises?'':'disabled'} onclick="applyCustomSplit()">🚀 Bu Split'i Uygula</button>`;
+}
+// Bir ANALYSIS_MUSCLE_GROUPS id'si için (ör. 'pectoral') allExerciseDb()
+// (EXERCISE_DB + kullanıcının kendi eklediği hareketler) içinden eşleşen
+// hareketleri GROUP_TO_EXDB_TAG üzerinden filtreler, compound-önce sıralar.
+// Bilinmeyen groupId ya da eşleşme yoksa boş dizi döner (hata fırlatmaz).
+function exercisesForMuscleGroup(groupId){
+  const tag = GROUP_TO_EXDB_TAG[groupId];
+  if(!tag) return [];
+  const list = allExerciseDb().filter(e=>(e.muscles||[]).includes(tag));
+  sortExercisesCompoundFirst(list);
+  return list;
+}
+function openMuscleExercisePicker(groupId){
+  document.getElementById('mfExModal')?.remove();
+  const g = ANALYSIS_MUSCLE_GROUPS.find(x=>x.id===groupId);
+  if(!g) return;
+  const list = exercisesForMuscleGroup(groupId);
+  window._mfPickerList = list;
+  const rows = list.length ? list.map((ex,i)=>`
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid rgba(255,255,255,.06)">
+      <div style="min-width:0">
+        <div style="font-size:13px;font-weight:600">${ex.name}${ex._custom?' <span style="color:var(--acc);font-size:10px">· Senin</span>':''}</div>
+        <div style="font-size:10px;color:var(--muted);margin-top:2px">${ex.muscle||''} · ${ex.sets||3}×${ex.reps||'10-12'}</div>
+      </div>
+      <button class="btn btn-acc btn-sm" style="flex-shrink:0" onclick="pickMuscleFirstExercise(${i})">+ Ekle</button>
+    </div>`).join('') : '<div class="empty-state">Bu kas grubu için hareket bulunamadı.</div>';
+  const modal = document.createElement('div');
+  modal.id = 'mfExModal';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.85);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);z-index:800;display:flex;align-items:flex-end;justify-content:center';
+  modal.onclick = (e)=>{ if(e.target===modal) modal.remove(); };
+  modal.innerHTML = `<div style="background:var(--surface);width:100%;max-width:480px;max-height:78vh;border-radius:20px 20px 0 0;overflow:hidden;display:flex;flex-direction:column">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:16px;border-bottom:1px solid var(--border);flex-shrink:0">
+      <h3 style="font-family:'Inter',sans-serif;font-weight:700;font-size:18px">${MUSCLE_GROUP_ICONS[groupId]||'💪'} ${g.label}</h3>
+      <button onclick="document.getElementById('mfExModal').remove()" style="background:none;border:none;color:var(--text-muted);font-size:22px;cursor:pointer">✕</button>
+    </div>
+    <div style="flex:1;overflow-y:auto;padding:4px 16px 16px">${rows}</div>
+  </div>`;
+  document.body.appendChild(modal);
+}
+function pickMuscleFirstExercise(idx){
+  const ex = window._mfPickerList && window._mfPickerList[idx];
+  if(!ex) return;
+  document.getElementById('mfExModal')?.remove();
+  showMuscleFirstDayPicker(ex);
+}
+function showMuscleFirstDayPicker(ex){
+  document.getElementById('mfDayModal')?.remove();
+  const trainingDays = _woSchedule.map((d,i)=>({d,i})).filter(x=>x.d.type!=='rest');
+  if(!trainingDays.length){ alert('Önce en az bir antrenman günü olmalı.'); return; }
+  window._mfPendingExercise = ex;
+  const opts = trainingDays.map(({d,i})=>`<button class="btn btn-outline btn-sm" style="width:100%;margin-bottom:6px;text-align:left;justify-content:flex-start" onclick="addMuscleFirstExerciseToDay(${i})">${d.day} · ${d.name} <span style="color:var(--muted)">(${(d.exercises||[]).length} hareket)</span></button>`).join('');
+  const modal = document.createElement('div');
+  modal.id = 'mfDayModal';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;z-index:850;padding:16px';
+  modal.onclick = (e)=>{ if(e.target===modal) modal.remove(); };
+  modal.innerHTML = `<div style="background:#141414;border:1px solid rgba(232,93,4,.25);border-radius:16px;padding:20px;max-width:360px;width:100%;max-height:80vh;overflow-y:auto">
+    <h3 style="font-size:16px;font-weight:700;margin-bottom:4px">Hangi güne eklensin?</h3>
+    <p style="font-size:11px;color:var(--muted);margin-bottom:12px">${ex.name}</p>
+    ${opts}
+    <button class="btn btn-outline btn-sm" style="width:100%;margin-top:4px" onclick="document.getElementById('mfDayModal').remove()">İptal</button>
+  </div>`;
+  document.body.appendChild(modal);
+}
+function addMuscleFirstExerciseToDay(dayIdx){
+  const ex = window._mfPendingExercise;
+  const day = _woSchedule && _woSchedule[dayIdx];
+  if(!ex || !day) return;
+  day.exercises.push({name: ex.name, muscle: ex.muscle||'', sets: ex.sets||3, reps: ex.reps||'10-12', restSec: ex.restSec||90, tip: ex.tip||null});
+  sortExercisesCompoundFirst(day.exercises);
+  document.getElementById('mfDayModal')?.remove();
+  window._mfPendingExercise = null;
+  renderMuscleFirstBuilder();
 }
 
 // Split uygulanırken programs[uid] her zaman 0=Pazartesi..6=Pazar varsayımıyla
