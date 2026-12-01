@@ -68,6 +68,7 @@ const parts = [
   extractFunction('resizeRepsScheme'),
   extractFunction('updateExSetsInPreview'),
   extractFunction('addExToPreview'),
+  extractFunction('addExerciseToDayDetailFromPicker'),
 ].join('\n');
 
 // _woSchedule/_woDayDetailIdx/_woSplitMeta bu fonksiyonlarda sadece OKUNUYOR
@@ -82,7 +83,7 @@ function makeHarness({ schedule, dayIdx = 0, splitMeta = null, profile = { id: '
     '_woSchedule', '_woDayDetailIdx', '_woSplitMeta',
     'activeProfile', 'saveProgram', 'showWoDayDetail', 'confirm', 'alert', 'document',
     parts + `
-    return { persistWoPreviewIfLive, moveExInPreview, delExFromPreview, resizeRepsScheme, updateExSetsInPreview, addExToPreview };
+    return { persistWoPreviewIfLive, moveExInPreview, delExFromPreview, resizeRepsScheme, updateExSetsInPreview, addExToPreview, addExerciseToDayDetailFromPicker };
     `
   );
   const api = factory(
@@ -224,6 +225,40 @@ test('delExFromPreview, önizleme modunda saveProgram ÇAĞIRMAZ', () => {
   const h = makeHarness({ schedule: [day], splitMeta: { id: 'upper_lower' } });
   h.delExFromPreview(0);
   assert.deepStrictEqual(h.saveProgramCalls, []);
+});
+
+console.log('== addExerciseToDayDetailFromPicker ("🎯 Kas Grubuna Göre Ekle" - gün detayından doğrudan ekleme) ==');
+test('seçilen hareket, varsayılan set/tekrar/dinlenme ile DOĞRUDAN bu güne eklenir (gün sormaz)', () => {
+  const day = sampleDay();
+  const h = makeHarness({ schedule: [day] });
+  h.addExerciseToDayDetailFromPicker({ name: 'Hip Thrust', muscle: 'Glute', sets: 4, reps: '10-12', restSec: 90, tip: 'Kalçayı sık' });
+  assert.ok(day.exercises.some(e => e.name === 'Hip Thrust'));
+});
+test('hareketin sets/reps/restSec bilgisi yoksa makul varsayılanlara düşer', () => {
+  const day = sampleDay();
+  const h = makeHarness({ schedule: [day] });
+  h.addExerciseToDayDetailFromPicker({ name: 'Özel Hareket' });
+  const added = day.exercises.find(e => e.name === 'Özel Hareket');
+  assert.strictEqual(added.sets, 3);
+  assert.strictEqual(added.reps, '10-12');
+  assert.strictEqual(added.restSec, 90);
+});
+test('canlı programda (splitMeta null) saveProgram çağırır', () => {
+  const day = sampleDay();
+  const h = makeHarness({ schedule: [day], splitMeta: null, profile: { id: 'u42' } });
+  h.addExerciseToDayDetailFromPicker({ name: 'Hip Thrust', sets: 4, reps: '10', restSec: 90 });
+  assert.deepStrictEqual(h.saveProgramCalls, ['u42']);
+});
+test('henüz UYGULANMAMIŞ önizlemede (splitMeta dolu) saveProgram ÇAĞIRMAZ', () => {
+  const day = sampleDay();
+  const h = makeHarness({ schedule: [day], splitMeta: { id: 'upper_lower' } });
+  h.addExerciseToDayDetailFromPicker({ name: 'Hip Thrust', sets: 4, reps: '10', restSec: 90 });
+  assert.deepStrictEqual(h.saveProgramCalls, []);
+});
+test('olmayan bir gün indexinde çağrılırsa hata fırlatmaz', () => {
+  const day = sampleDay();
+  const h = makeHarness({ schedule: [day], dayIdx: 7 });
+  assert.doesNotThrow(() => h.addExerciseToDayDetailFromPicker({ name: 'Hip Thrust' }));
 });
 
 console.log(`\n${passed} geçti, ${failed} başarısız.`);
