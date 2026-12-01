@@ -90,10 +90,10 @@ async function main() {
       assert.ok(!all.some(e => e._custom));
     });
     await test('kullanıcının eklediği hareket listeye EKLENİR, mevcutları SİLMEZ', () => {
-      setCustom([{ name: 'Spider Curl', muscle: 'Kol', muscles: ['biceps'], sets: 3, reps: '10-12', restSec: 90, tip: null, _custom: true, _customId: 'abc' }]);
+      setCustom([{ name: 'Kullanıcının Özel Hareketi', muscle: 'Kol', muscles: ['biceps'], sets: 3, reps: '10-12', restSec: 90, tip: null, _custom: true, _customId: 'abc' }]);
       const all = allExerciseDb();
       assert.ok(all.find(e => e.name === 'Cable Fly'), 'orijinal liste kaybolmamalı');
-      const custom = all.find(e => e.name === 'Spider Curl');
+      const custom = all.find(e => e.name === 'Kullanıcının Özel Hareketi');
       assert.ok(custom);
       assert.strictEqual(custom._custom, true);
     });
