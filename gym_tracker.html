@@ -541,6 +541,34 @@ button:active{transform:scale(.97)}
 .goal-btn{padding:8px 14px;min-height:48px;border-radius:var(--r-sm);border:1px solid var(--border);background:var(--surface2);color:var(--text-muted);font-size:11px;cursor:pointer;transition:all .2s;text-align:center;width:100%}
 .goal-btn.active{background:var(--acc);color:#080808;border-color:var(--acc)}
 .goals-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+/* YENİ PROFİL EKRANI (başlık/özet/hedef ilerleme/menü) - prof-section ve
+   diğer tonlarla aynı token'ları (--surface,--border,--acc vb.) kullanır,
+   yeni renk eklenmedi. */
+.prof-header-new{display:flex;align-items:center;gap:14px;padding:4px 2px 0}
+.prof-avatar{width:64px;height:64px;border-radius:50%;background:var(--acc-dim);border:1.5px solid var(--acc-border);color:var(--acc);display:flex;align-items:center;justify-content:center;font-family:'Inter',sans-serif;font-weight:700;font-size:22px;flex-shrink:0}
+.prof-header-info{flex:1;min-width:0}
+.prof-header-name{font-family:'Inter',sans-serif;font-weight:700;font-size:21px;letter-spacing:-.02em;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prof-header-sub{font-size:12px;color:var(--text-sub);margin-top:2px}
+.prof-edit-btn{flex-shrink:0;width:38px;height:38px;border-radius:50%;border:1px solid var(--border);background:var(--surface2);color:var(--text-sub);display:flex;align-items:center;justify-content:center;cursor:pointer}
+.prof-overview-grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;text-align:center}
+.prof-overview-val{font-family:'Inter',sans-serif;font-weight:700;font-size:18px;color:var(--text)}
+.prof-overview-label{font-size:9px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.3px;margin-top:3px}
+.prof-progress-track{width:100%;height:8px;border-radius:5px;background:var(--surface2);overflow:hidden;margin:10px 0 6px}
+.prof-progress-fill{height:100%;background:var(--acc);border-radius:5px;transition:width .4s ease}
+.prof-menu-row{display:flex;align-items:center;gap:12px;padding:13px 2px;cursor:pointer;border-bottom:1px solid var(--border)}
+.prof-menu-row:last-child{border-bottom:none}
+.prof-menu-icon{flex-shrink:0;width:34px;height:34px;border-radius:10px;background:var(--surface2);color:var(--text-sub);display:flex;align-items:center;justify-content:center}
+.prof-menu-text{flex:1;min-width:0}
+.prof-menu-title{font-size:14px;font-weight:600;color:var(--text)}
+.prof-menu-desc{font-size:11px;color:var(--text-muted);margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prof-menu-chevron{flex-shrink:0;color:var(--text-muted)}
+.prof-badge-soon{font-size:9px;font-weight:700;color:var(--text-muted);background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:2px 7px;flex-shrink:0;text-transform:uppercase;letter-spacing:.3px}
+.prof-modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.85);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);z-index:900;display:flex;align-items:flex-end;justify-content:center}
+.prof-modal-sheet{background:var(--surface);width:100%;max-width:480px;max-height:88vh;border-radius:20px 20px 0 0;overflow:hidden;display:flex;flex-direction:column;padding-bottom:env(safe-area-inset-bottom)}
+.prof-modal-head{display:flex;align-items:center;justify-content:space-between;padding:16px;border-bottom:1px solid var(--border);flex-shrink:0}
+.prof-modal-title{font-family:'Inter',sans-serif;font-weight:700;font-size:18px;color:var(--text)}
+.prof-modal-close{background:none;border:none;color:var(--text-muted);font-size:22px;cursor:pointer;line-height:1}
+.prof-modal-body{flex:1;overflow-y:auto;padding:16px}
 .muscle-grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
 .muscle-btn{padding:7px 8px;min-height:48px;border-radius:var(--r-sm);border:1px solid var(--border);background:var(--surface2);color:var(--text-muted);font-size:11px;cursor:pointer;transition:all .2s;text-align:center}
 .muscle-btn.active{background:var(--acc-dim);color:var(--acc);border-color:var(--acc-border)}
@@ -749,43 +777,13 @@ button:active{transform:scale(.97)}
 
   <!-- PROFILE SCREEN -->
   <div class="screen" id="screen-profile">
-    <div class="bq-board" style="margin:10px 12px 0">
-
-        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
-          <div>
-            <div style="font-size:11px;text-transform:uppercase;letter-spacing:.08em;font-weight:500;color:var(--text-sub)">Profil</div>
-            <h2 id="profNameHeading" style="font-size:30px;margin:2px 0 0;font-weight:700;letter-spacing:-.02em;font-family:'Inter',sans-serif">Sporcu</h2>
-          </div>
-          <div style="display:flex;gap:6px;align-items:center;flex-shrink:0">
-            <button class="btn btn-acc btn-sm" onclick="saveProfileAll()">💾 Kaydet</button>
-            <button class="logout-btn" onclick="logout()">çıkış</button>
-          </div>
-        </div>
-
-        <div class="bq-divider"></div>
-
-        <div id="profGoalsLine" style="font-size:12px;color:var(--text-sub);line-height:1.7"></div>
-
-        <div class="bq-divider"></div>
-
-        <div class="prof-section" style="background:transparent;border:none;box-shadow:none;padding:0">
-          <h3>Ayarlar</h3>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
-            <span style="font-size:12px;color:var(--text-sub)">Koyu / Açık tema</span>
-            <div style="display:flex;gap:6px">
-              <button class="btn btn-outline btn-sm" id="themeToggleBtn" onclick="toggleTheme()">🌙 Koyu</button>
-              <button class="btn btn-outline btn-sm" onclick="hardRefresh()" title="Önbelleği temizle ve sayfayı yenile">↻ Yenile</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="bq-divider"></div>
-
-        <div id="profStatsLine" style="font-size:12px;color:var(--text-sub);line-height:1.7"></div>
-
+    <div style="margin:14px 16px 0">
+      <div id="profHeaderNew"></div>
     </div>
+    <div id="profOverviewCard" class="bq-frame-sm"></div>
+    <div id="profGoalProgressCard" class="bq-frame-sm"></div>
+    <div id="profMenuList" class="bq-frame-sm"></div>
 
-    <div id="profileEditCard" class="bq-frame-sm"></div>
     <div id="weightLogCard" class="bq-frame-sm"></div>
     <div id="nutritionProgramCard" class="bq-frame-sm"></div>
     <div id="adminReportCard" class="bq-frame-sm"></div>
@@ -793,6 +791,19 @@ button:active{transform:scale(.97)}
     <div id="deleteProfileCard" class="bq-frame-sm"></div>
     <div id="suppCard" class="bq-frame-sm"></div>
     <div id="selfDeleteAccountCard" class="bq-frame-sm" style="margin-bottom:20px"></div>
+  </div>
+
+  <!-- Profil menüsü modalları (Kişisel Bilgiler/Hedefler/Görünüm/Uygulama
+       Ayarları/Bildirimler/Gizlilik ve Hesap) - hepsi kapalı başlar,
+       openProfModal() ile açılır. -->
+  <div id="profModalOverlay" class="prof-modal-overlay" style="display:none" onclick="if(event.target===this) closeProfModal()">
+    <div class="prof-modal-sheet">
+      <div class="prof-modal-head">
+        <div class="prof-modal-title" id="profModalTitle"></div>
+        <button class="prof-modal-close" onclick="closeProfModal()">✕</button>
+      </div>
+      <div class="prof-modal-body" id="profModalBody"></div>
+    </div>
   </div>
 
   <div class="screen" id="screen-workouts">
@@ -9085,8 +9096,10 @@ async function addWeightLog(uid){
 function renderProfileScreen(){
   const p = activeProfile();
   if(!p) return;
-  renderProfileHeader(p);
-  renderProfileEditCard(p);
+  renderProfHeaderNew(p);
+  renderProfOverviewCard(p);
+  renderProfGoalProgressCard(p);
+  renderProfMenuList(p);
   renderWeightLogCard(p);
   renderNutritionProgramCard(p);
   renderAdminReportCard();
@@ -9177,33 +9190,237 @@ async function deleteProfile(){
   setTimeout(()=>t.remove(),3000);
 }
 
-// Profil ekranı büyük tahtasının üst bölümü - isim başlığı, hedef/kilo
-// özeti ("başlangıç" olarak ilk kaydedilen weight_logs satırı kullanılıyor,
-// ayrı bir DB alanı yok) ve kısa bir antrenman istatistiği özeti.
-async function renderProfileHeader(p){
-  const nameEl = document.getElementById('profNameHeading');
-  if(nameEl) nameEl.textContent = p.name || 'Sporcu';
-
-  const goalsEl = document.getElementById('profGoalsLine');
-  if(goalsEl){
-    let startWeight = null;
-    if(p.id){
-      const {data} = await sb.from('weight_logs').select('weight,date').eq('user_id', p.id).order('date', {ascending:true}).limit(1);
-      if(data && data.length) startWeight = data[0].weight;
-    }
-    const parts = [];
-    if(p.weight) parts.push(`Mevcut: <b style="color:var(--text)">${p.weight} kg</b>`);
-    if(p.target_weight) parts.push(`Hedef: <b style="color:var(--acc)">${p.target_weight} kg</b>`);
-    if(startWeight) parts.push(`Başlangıç: ${startWeight} kg`);
-    goalsEl.innerHTML = parts.length ? parts.join(' &nbsp;·&nbsp; ') : 'Hedeflerini belirlemek için aşağıdaki formu doldur.';
+// ── YENİ PROFİL EKRANI: başlık, özet kartı, hedef ilerleme, menü ──
+// "Başlangıç" kilosu olarak ilk kaydedilen weight_logs satırı kullanılır
+// (ayrı bir DB alanı yok) - renderProfOverviewCard ve
+// renderProfGoalProgressCard'ın İKİSİ de ihtiyaç duyduğu için tek yerden.
+async function fetchStartWeight(uid){
+  if(!uid) return null;
+  const {data} = await sb.from('weight_logs').select('weight,date').eq('user_id', uid).order('date', {ascending:true}).limit(1);
+  return (data && data.length) ? parseFloat(data[0].weight) : null;
+}
+// Ad Soyad'dan baş harfleri çıkarır (ör. "Berkay Şimşek" -> "BŞ") - fotoğraf
+// yoksa (yükleme altyapısı yok, bu yüzden hiç eklenmedi) avatar bu harflerle
+// gösterilir. İsim yoksa "?" döner.
+function getInitials(name){
+  const parts = (name||'').trim().split(/\s+/).filter(Boolean);
+  if(!parts.length) return '?';
+  const first = parts[0][0]||'';
+  const last = parts.length>1 ? parts[parts.length-1][0] : '';
+  return (first+last).toUpperCase();
+}
+// start/current/target kilodan 0-100 arası dürüst bir ilerleme yüzdesi.
+// Kilo verme (target<start) VE kilo alma (target>start) yönlerinin İKİSİNDE
+// de doğru çalışır; aşırı gidiş (hedefi geçmek) %100'de sabitlenir, ters
+// yönde gitmek %0'da sabitlenir (negatif/100'ü aşan yanıltıcı değer yok).
+// start===target ise (koruma/hedef yok) zaten hedefte sayılır, 100 döner.
+function computeGoalProgressPct(startWeight, currentWeight, targetWeight){
+  if(startWeight==null || currentWeight==null || targetWeight==null) return null;
+  const totalDelta = targetWeight - startWeight;
+  if(Math.abs(totalDelta) < 0.05) return 100;
+  const achieved = currentWeight - startWeight;
+  const pct = (achieved/totalDelta)*100;
+  return Math.max(0, Math.min(100, Math.round(pct)));
+}
+function renderProfHeaderNew(p){
+  const el = document.getElementById('profHeaderNew');
+  if(!el) return;
+  const sub = [];
+  if(p.age) sub.push(`${p.age} yaş`);
+  if(p.height) sub.push(`${p.height} cm`);
+  el.innerHTML = `<div class="prof-header-new">
+    <div class="prof-avatar">${getInitials(p.name)}</div>
+    <div class="prof-header-info">
+      <div class="prof-header-name">${p.name||'Sporcu'}</div>
+      <div class="prof-header-sub">${sub.length?sub.join(' · '):'Bilgilerini tamamla'}</div>
+    </div>
+    <button class="prof-edit-btn" onclick="openPersonalInfoModal()" title="Düzenle">${profIcon('edit')}</button>
+  </div>`;
+}
+async function renderProfOverviewCard(p){
+  const el = document.getElementById('profOverviewCard');
+  if(!el || !p.id) return;
+  const {count} = await sb.from('session_logs').select('id', {count:'exact', head:true}).eq('user_id', p.id);
+  el.innerHTML = `<div class="prof-section">
+    <div class="prof-overview-grid">
+      <div><div class="prof-overview-val">${p.weight?p.weight+' kg':'—'}</div><div class="prof-overview-label">Mevcut Kilo</div></div>
+      <div><div class="prof-overview-val">${p.target_weight?p.target_weight+' kg':'—'}</div><div class="prof-overview-label">Hedef Kilo</div></div>
+      <div><div class="prof-overview-val">${count||0}</div><div class="prof-overview-label">Toplam Antrenman</div></div>
+    </div>
+  </div>`;
+}
+async function renderProfGoalProgressCard(p){
+  const el = document.getElementById('profGoalProgressCard');
+  if(!el || !p.id) return;
+  if(!p.target_weight || !p.weight){
+    el.innerHTML = `<div class="prof-section">
+      <h3>Hedef İlerlemesi</h3>
+      <div style="font-size:12px;color:var(--text-muted);text-align:center;padding:6px 0">Hedef ilerlemesini görmek için mevcut ve hedef kilonu gir.</div>
+    </div>`;
+    return;
   }
+  const startWeight = await fetchStartWeight(p.id);
+  const effectiveStart = startWeight!=null ? startWeight : p.weight;
+  const pct = computeGoalProgressPct(effectiveStart, p.weight, p.target_weight);
+  el.innerHTML = `<div class="prof-section">
+    <h3>Hedef İlerlemesi</h3>
+    <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-muted)">
+      <span>Başlangıç: ${effectiveStart} kg</span>
+      <span style="color:var(--acc);font-weight:700">%${pct}</span>
+      <span>Hedef: ${p.target_weight} kg</span>
+    </div>
+    <div class="prof-progress-track"><div class="prof-progress-fill" style="width:${pct}%"></div></div>
+    <div style="text-align:center;font-size:11px;color:var(--text-sub)">Şu an ${p.weight} kg</div>
+  </div>`;
+}
+// Emoji yerine sade, tek renkli (currentColor) çizgi ikonlar - redesign
+// sadece bu ekran için, uygulamanın geri kalanındaki emoji dili korunuyor.
+function profIcon(name){
+  const icons = {
+    edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+    person: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/>',
+    target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+    palette: '<circle cx="12" cy="12" r="9"/><path d="M12 7a1.2 1.2 0 1 1 0-2.4A1.2 1.2 0 0 1 12 7Zm-4 3a1.2 1.2 0 1 1 0-2.4A1.2 1.2 0 0 1 8 10Zm0 5a1.2 1.2 0 1 1 0-2.4A1.2 1.2 0 0 1 8 15Zm8-5a1.2 1.2 0 1 1 0-2.4A1.2 1.2 0 0 1 16 10Z" fill="currentColor" stroke="none"/>',
+    gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>',
+    bell: '<path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>',
+    shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/>',
+    logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/>',
+    chevron: '<path d="M9 18l6-6-6-6"/>',
+  };
+  return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${icons[name]||''}</svg>`;
+}
+const PROF_MENU_ITEMS = [
+  {id:'personal', icon:'person', title:'Kişisel Bilgiler', desc:'Ad, yaş, boy, kilo, hedef', action:'openPersonalInfoModal()'},
+  {id:'goals', icon:'target', title:'Hedefler', desc:'Ana hedefin ve beslenme programın', action:'openGoalsModal()'},
+  {id:'appearance', icon:'palette', title:'Görünüm', desc:'Koyu / Açık / Sistem', action:'openAppearanceModal()'},
+  {id:'settings', icon:'gear', title:'Uygulama Ayarları', desc:'Önbellek ve genel ayarlar', action:'openAppSettingsModal()'},
+  {id:'notifications', icon:'bell', title:'Bildirimler', desc:'Henüz eklenmedi', action:'openNotificationsModal()', soon:true},
+  {id:'privacy', icon:'shield', title:'Gizlilik ve Hesap', desc:'Gizlilik politikası, hesabı sil', action:'openPrivacyAccountModal()'},
+  {id:'logout', icon:'logout', title:'Çıkış Yap', desc:null, action:'logout()'},
+];
+function renderProfMenuList(p){
+  const el = document.getElementById('profMenuList');
+  if(!el) return;
+  el.innerHTML = `<div class="prof-section">` + PROF_MENU_ITEMS.map(item=>`
+    <div class="prof-menu-row" onclick="${item.action}">
+      <div class="prof-menu-icon">${profIcon(item.icon)}</div>
+      <div class="prof-menu-text">
+        <div class="prof-menu-title">${item.title}</div>
+        ${item.desc?`<div class="prof-menu-desc">${item.desc}</div>`:''}
+      </div>
+      ${item.soon?'<span class="prof-badge-soon">Yakında</span>':''}
+      <span class="prof-menu-chevron">${profIcon('chevron')}</span>
+    </div>`).join('') + `</div>`;
+}
 
-  const statsEl = document.getElementById('profStatsLine');
-  if(statsEl && p.id){
-    const monthCount = computeMonthlyWorkoutCount();
-    const {count} = await sb.from('session_logs').select('id', {count:'exact', head:true}).eq('user_id', p.id);
-    statsEl.innerHTML = `Bu ay <b style="color:var(--acc)">${monthCount}</b> antrenman &nbsp;·&nbsp; Toplam <b style="color:var(--acc)">${count||0}</b> antrenman`;
+// ── Profil menü modalı (tek paylaşılan overlay, içerik her açılışta değişir) ──
+function openProfModal(title, bodyHtml){
+  document.getElementById('profModalTitle').textContent = title;
+  document.getElementById('profModalBody').innerHTML = bodyHtml;
+  document.getElementById('profModalOverlay').style.display = 'flex';
+}
+function closeProfModal(){
+  document.getElementById('profModalOverlay').style.display = 'none';
+}
+
+function openPersonalInfoModal(){
+  const p = activeProfile();
+  if(!p) return;
+  openProfModal('Kişisel Bilgiler', `<div id="profileEditCard"></div><button class="btn btn-acc" style="width:100%;margin-top:14px" onclick="saveProfileAll()">💾 Kaydet</button>`);
+  renderProfileEditCard(p);
+}
+
+async function selectMainGoalInModal(id){
+  const p = activeProfile();
+  if(!p) return;
+  p.mainGoal = id;
+  const {error} = await updateProfileSafe(p.id, {mainGoal: id});
+  if(error) console.error('selectMainGoalInModal error:', error);
+  const idx = allProfiles.findIndex(x=>x.id===p.id);
+  if(idx>=0) allProfiles[idx] = {...allProfiles[idx], mainGoal:id};
+  renderGoalsModalBody();
+  renderAutoProgCard(p);
+}
+function renderGoalsModalBody(){
+  const p = activeProfile();
+  if(!p) return;
+  const cur = p.mainGoal||'';
+  const goalsHtml = GOALS.map(g=>`
+    <button class="goal-btn${cur===g.id?' active':''}" onclick="selectMainGoalInModal('${g.id}')">
+      <div style="font-size:14px;margin-bottom:3px">${g.label}</div>
+      <div style="font-size:9px;opacity:.7">${g.desc}</div>
+    </button>`).join('');
+  const body = document.getElementById('profModalBody');
+  if(!body) return;
+  body.innerHTML = `<div style="font-size:10px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);margin-bottom:8px">Ana Hedef</div>
+    <div class="goals-grid">${goalsHtml}</div>
+    <div style="font-size:11px;color:var(--text-muted);margin:14px 0 10px;line-height:1.6">Kalori/makro hedeflerin ve antrenman programı önerin, seçtiğin hedefe göre otomatik güncellenir.</div>
+    <button class="btn btn-outline" style="width:100%" onclick="closeProfModal();scrollToProfCard('nutritionProgramCard')">🥗 Beslenme Programına Git</button>
+    <button class="btn btn-outline" style="width:100%;margin-top:8px" onclick="closeProfModal();scrollToProfCard('autoProgCard')">🏋️ Antrenman Programı Önerisine Git</button>`;
+}
+function openGoalsModal(){
+  openProfModal('Hedefler', '');
+  renderGoalsModalBody();
+}
+function scrollToProfCard(id){
+  setTimeout(()=>{ document.getElementById(id)?.scrollIntoView({behavior:'smooth', block:'start'}); }, 150);
+}
+
+function renderAppearanceModalBody(){
+  const explicit = document.documentElement.getAttribute('data-theme');
+  const mode = explicit==='light' ? 'light' : explicit==='dark' ? 'dark' : 'system';
+  const opts = [
+    {id:'dark', label:'Koyu', desc:'Her zaman koyu tema'},
+    {id:'light', label:'Açık', desc:'Her zaman açık tema'},
+    {id:'system', label:'Sistem', desc:'Cihazının temasını takip et'},
+  ];
+  const body = document.getElementById('profModalBody');
+  if(!body) return;
+  body.innerHTML = opts.map(o=>`
+    <button class="goal-btn${mode===o.id?' active':''}" style="display:flex;align-items:center;justify-content:space-between;text-align:left;margin-bottom:8px;padding:12px 14px" onclick="chooseThemeMode('${o.id}')">
+      <span><span style="display:block;font-weight:700;font-size:13px">${o.label}</span><span style="display:block;font-size:10px;opacity:.7;margin-top:2px">${o.desc}</span></span>
+      ${mode===o.id?profIcon('chevron'):''}
+    </button>`).join('');
+}
+function chooseThemeMode(mode){
+  if(mode==='system'){
+    document.documentElement.removeAttribute('data-theme');
+    try{ localStorage.removeItem('theme'); }catch(e){}
+  } else {
+    document.documentElement.setAttribute('data-theme', mode);
+    try{ localStorage.setItem('theme', mode); }catch(e){}
   }
+  updateThemeToggleBtn();
+  renderAppearanceModalBody();
+}
+function openAppearanceModal(){
+  openProfModal('Görünüm', '');
+  renderAppearanceModalBody();
+}
+
+function openAppSettingsModal(){
+  openProfModal('Uygulama Ayarları', `
+    <div style="font-size:12px;color:var(--text-muted);margin-bottom:14px;line-height:1.6">Uygulama eski bir sürümü önbellekte tutuyorsa veya bir güncelleme sonrası tuhaf davranıyorsa, önbelleği temizleyip sayfayı yenile.</div>
+    <button class="btn btn-outline" style="width:100%" onclick="hardRefresh()">↻ Önbelleği Temizle ve Yenile</button>`);
+}
+
+function openNotificationsModal(){
+  openProfModal('Bildirimler', `<div style="text-align:center;padding:20px 10px">
+    <div style="font-size:13px;color:var(--text-sub);line-height:1.6">Bildirimler henüz eklenmedi - bu özellik yakında geliyor.</div>
+  </div>`);
+}
+
+function openPrivacyAccountModal(){
+  const p = activeProfile();
+  const isSelf = !!(currentProfile && p && p.id===currentProfile.id);
+  openProfModal('Gizlilik ve Hesap', `
+    <a href="privacy.html" target="_blank" class="prof-menu-row" style="text-decoration:none;color:inherit">
+      <div class="prof-menu-icon">${profIcon('shield')}</div>
+      <div class="prof-menu-text"><div class="prof-menu-title">Gizlilik Politikası</div><div class="prof-menu-desc">Verilerin nasıl kullanıldığını oku</div></div>
+      <span class="prof-menu-chevron">${profIcon('chevron')}</span>
+    </a>
+    ${isSelf?`<button class="btn btn-danger" style="width:100%;margin-top:16px" onclick="closeProfModal();deleteOwnAccount()">🗑 Hesabımı Sil</button>`:''}
+  `);
 }
 
 // ── BESLENME PROGRAMI KARTI + SİHİRBAZI (Profil sekmesi) ──
