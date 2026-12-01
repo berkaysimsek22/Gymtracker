@@ -1,5 +1,7 @@
-// Birim testi: Beslenme/Profil sekmesine eklenen 3 özellik -
-// 1) Kalori Dengesi Göstergesi (calorieBalanceStatus)
+// Birim testi: Beslenme/Profil/Ana Sayfa'ya eklenen özellikler -
+// 1) Ana Sayfa'daki Ort. Protein/Karb/Yağ rakamlarının yanındaki yazısız
+//    ok göstergesi (macroAverageArrow) - Beslenme sekmesindeki metinli
+//    "Fazla/Hedefte/Eksik" göstergesi KALDIRILDI, yerine bu geldi.
 // 2) Vücut Yağ Oranı (%) -> Yağsız Kütle (computeLeanMass)
 // 3) Kilo Trendi + Hedef Tahmini (computeWeightTrend/projectGoalDate/
 //    idealDailyKgRateFromProgram/computeTrendAccuracyPct)
@@ -40,7 +42,7 @@ function extractFunction(name) {
 
 const sandbox = {};
 const parts = [
-  extractFunction('calorieBalanceStatus'),
+  extractFunction('macroAverageArrow'),
   extractFunction('computeLeanMass'),
   extractFunction('computeWeightTrend'),
   extractFunction('projectGoalDate'),
@@ -48,14 +50,14 @@ const parts = [
   extractFunction('computeTrendAccuracyPct'),
 ].join('\n');
 new Function('exports', parts + `
-  exports.calorieBalanceStatus = calorieBalanceStatus;
+  exports.macroAverageArrow = macroAverageArrow;
   exports.computeLeanMass = computeLeanMass;
   exports.computeWeightTrend = computeWeightTrend;
   exports.projectGoalDate = projectGoalDate;
   exports.idealDailyKgRateFromProgram = idealDailyKgRateFromProgram;
   exports.computeTrendAccuracyPct = computeTrendAccuracyPct;
 `)(sandbox);
-const { calorieBalanceStatus, computeLeanMass, computeWeightTrend, projectGoalDate, idealDailyKgRateFromProgram, computeTrendAccuracyPct } = sandbox;
+const { macroAverageArrow, computeLeanMass, computeWeightTrend, projectGoalDate, idealDailyKgRateFromProgram, computeTrendAccuracyPct } = sandbox;
 
 let passed = 0, failed = 0;
 function test(name, fn) {
@@ -63,25 +65,22 @@ function test(name, fn) {
   catch (e) { failed++; console.error('  FAIL -', name, '\n    ', e.message); }
 }
 
-console.log('== calorieBalanceStatus ==');
-test('hedefi aşınca "Fazla" (kırmızı, ↑)', () => {
-  const r = calorieBalanceStatus(2200, 2000);
-  assert.strictEqual(r.label, 'Fazla');
-  assert.strictEqual(r.icon, '↑');
+console.log('== macroAverageArrow (Ana Sayfa - yazısız ok göstergesi) ==');
+test('ortalama hedefi karşılıyor/aşıyorsa yeşil ↑ döner', () => {
+  assert.deepStrictEqual(macroAverageArrow(150, 150), { icon: '↑', color: '#34d399' });
+  assert.deepStrictEqual(macroAverageArrow(160, 150), { icon: '↑', color: '#34d399' });
 });
-test('hedefin 100 kcal altına kadar "Hedefte" (yeşil, 👍) sayılır', () => {
-  assert.strictEqual(calorieBalanceStatus(2000, 2000).label, 'Hedefte');
-  assert.strictEqual(calorieBalanceStatus(1900, 2000).label, 'Hedefte'); // tam sınırda
-  assert.strictEqual(calorieBalanceStatus(1950, 2000).icon, '👍');
+test('ortalama hedefin altındaysa kırmızı ↓ döner', () => {
+  assert.deepStrictEqual(macroAverageArrow(120, 150), { icon: '↓', color: '#ef4444' });
 });
-test('100 kcal\'den fazla altındaysa "Eksik" (mavi, ↓)', () => {
-  const r = calorieBalanceStatus(1800, 2000);
-  assert.strictEqual(r.label, 'Eksik');
-  assert.strictEqual(r.icon, '↓');
+test('ortalama ya da hedef tanımlı değilse (null/0) null döner - ok gösterilmez', () => {
+  assert.strictEqual(macroAverageArrow(null, 150), null);
+  assert.strictEqual(macroAverageArrow(120, 0), null);
+  assert.strictEqual(macroAverageArrow(120, undefined), null);
 });
-test('hedef tanımlı değilse (0/null) null döner', () => {
-  assert.strictEqual(calorieBalanceStatus(1500, 0), null);
-  assert.strictEqual(calorieBalanceStatus(1500, null), null);
+test('sadece ikon/renk döner, METİN (Fazla/Hedefte/Eksik gibi) YOK', () => {
+  const r = macroAverageArrow(160, 150);
+  assert.deepStrictEqual(Object.keys(r).sort(), ['color', 'icon']);
 });
 
 console.log('== computeLeanMass (Vücut Yağ Oranı -> Yağsız Kütle) ==');

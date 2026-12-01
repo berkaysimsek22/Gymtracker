@@ -2215,6 +2215,15 @@ async function loadTodayActivityLogs(uid){
 // bir ibre yayı olarak çizer. pct 0-100 aralığına sıkıştırılır (hedefi
 // aşan değerler yayı taşırmaz, sadece tam dolu görünür). valueText arkın
 // İÇİNDEKİ büyük rakam, label arkın altındaki küçük etiket.
+// Ort. Protein/Karb/Yağ rakamlarının yanına, hedefe göre sadece bir ok
+// (yazısız) koymak için - 3 durumlu "Fazla/Hedefte/Eksik" metinli
+// gösterge yerine (Beslenme sekmesinden kaldırıldı), sadece ikili yön:
+// ortalama hedefi karşılıyor/aşıyorsa yeşil ↑, altındaysa kırmızı ↓.
+// Hedef tanımlı değilse (0/null) null döner, hiçbir ok gösterilmez.
+function macroAverageArrow(avg, target){
+  if(avg==null || !(target>0)) return null;
+  return avg>=target ? {icon:'↑', color:'#34d399'} : {icon:'↓', color:'#ef4444'};
+}
 function speedoGauge(pct, color, label, valueText){
   const clamped = Math.max(0, Math.min(100, pct||0));
   const r = 42, strokeW = 10;
@@ -2280,6 +2289,10 @@ async function renderDashCalCard(){
   const avgProteinDisp = macros.protein!==null ? `${macros.protein}g` : '—';
   const avgCarbDisp = macros.carb!==null ? `${macros.carb}g` : '—';
   const avgFatDisp = macros.fat!==null ? `${macros.fat}g` : '—';
+  const arrowHtml = a => a ? ` <span style="color:${a.color}">${a.icon}</span>` : '';
+  const avgProteinArrow = arrowHtml(macroAverageArrow(macros.protein, targets.protein));
+  const avgCarbArrow = arrowHtml(macroAverageArrow(macros.carb, targets.carb));
+  const avgFatArrow = arrowHtml(macroAverageArrow(macros.fat, targets.fat));
   const activities = await loadTodayActivityLogs(uid);
   const actList = activities.length ? '<div style="margin-top:12px">' + activities.map(a=>{
     const isAuto = a.activity_type==='workout_auto'||a.activity_type==='workout_auto_edited';
@@ -2314,9 +2327,9 @@ async function renderDashCalCard(){
       ${targetNote}
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:6px;text-align:center;margin-top:14px;padding-top:14px;border-top:1px solid rgba(255,255,255,.06)">
-      <div><div style="font-size:15px;font-weight:700;color:var(--text)">${avgProteinDisp}</div><div style="font-size:8px;color:var(--muted);text-transform:uppercase;letter-spacing:.3px">Ort. Protein</div></div>
-      <div><div style="font-size:15px;font-weight:700;color:var(--text)">${avgCarbDisp}</div><div style="font-size:8px;color:var(--muted);text-transform:uppercase;letter-spacing:.3px">Ort. Karb</div></div>
-      <div><div style="font-size:15px;font-weight:700;color:var(--text)">${avgFatDisp}</div><div style="font-size:8px;color:var(--muted);text-transform:uppercase;letter-spacing:.3px">Ort. Yağ</div></div>
+      <div><div style="font-size:15px;font-weight:700;color:var(--text)">${avgProteinDisp}${avgProteinArrow}</div><div style="font-size:8px;color:var(--muted);text-transform:uppercase;letter-spacing:.3px">Ort. Protein</div></div>
+      <div><div style="font-size:15px;font-weight:700;color:var(--text)">${avgCarbDisp}${avgCarbArrow}</div><div style="font-size:8px;color:var(--muted);text-transform:uppercase;letter-spacing:.3px">Ort. Karb</div></div>
+      <div><div style="font-size:15px;font-weight:700;color:var(--text)">${avgFatDisp}${avgFatArrow}</div><div style="font-size:8px;color:var(--muted);text-transform:uppercase;letter-spacing:.3px">Ort. Yağ</div></div>
       <div><div style="font-size:15px;font-weight:700;color:var(--text)">${lastWeight?lastWeight+' kg':'—'}</div><div style="font-size:8px;color:var(--muted);text-transform:uppercase;letter-spacing:.3px">Son Kilo</div></div>
     </div>
     <div style="font-size:9px;color:var(--muted);text-align:center;margin-top:4px">Tüm zamanların ortalaması</div>
@@ -5672,17 +5685,6 @@ async function toggleSuppTaken(suppId, dateStr, currentlyTaken){
   renderSuppTrackCard(uid);
 }
 
-// Günlük alınan kalori ile hedefi karşılaştırır: hedefi aşmışsa "Fazla",
-// hedefin 100 kcal altına kadar makul sapma sayılıp "Hedefte", 100
-// kcal'den fazla altındaysa "Eksik" döner. Hedef tanımlı değilse null.
-function calorieBalanceStatus(consumedKcal, targetKcal){
-  if(!(targetKcal>0)) return null;
-  const diff = (consumedKcal||0) - targetKcal;
-  if(diff > 0) return {status:'over', icon:'↑', label:'Fazla', color:'#ef4444'};
-  if(diff >= -100) return {status:'onTarget', icon:'👍', label:'Hedefte', color:'#22c55e'};
-  return {status:'under', icon:'↓', label:'Eksik', color:'#38b6ff'};
-}
-
 async function renderNutrition(){
   const p=activeProfile();const uid=p?.id;if(!uid)return;
   computeHeaderStats(p).then(renderNutSummaryPill);
@@ -5698,9 +5700,7 @@ async function renderNutrition(){
     <div class="macro-box"><div class="mv" style="color:#f59e0b">${tc}g</div><div class="ml">Karbonhidrat</div><div class="mp">${t.carb}g hedef</div><div class="nut-bar"><div class="nut-bar-fill" style="width:${Math.min(100,Math.round(tc/t.carb*100))}%;background:#f59e0b"></div></div></div>
     <div class="macro-box"><div class="mv" style="color:#8b5cf6">${tf}g</div><div class="ml">Yağ</div><div class="mp">${t.fat}g hedef</div><div class="nut-bar"><div class="nut-bar-fill" style="width:${Math.min(100,Math.round(tf/t.fat*100))}%;background:#8b5cf6"></div></div></div>`;
   const pct=Math.min(100,Math.round(tk/t.kcal*100));
-  const balance=calorieBalanceStatus(tk, t.kcal);
-  const balanceHtml=balance?`<div style="margin-top:4px;font-size:11px;font-weight:700;color:${balance.color}">${balance.icon} ${balance.label}</div>`:'';
-  document.getElementById('calTotal').innerHTML=`<div><div class="cv" style="color:${pct>100?'var(--acc2)':'var(--acc)'}">${tk}</div><div style="font-size:11px;color:var(--muted)">/ ${t.kcal} kcal (${pct}%)</div>${balanceHtml}</div>
+  document.getElementById('calTotal').innerHTML=`<div><div class="cv" style="color:${pct>100?'var(--acc2)':'var(--acc)'}">${tk}</div><div style="font-size:11px;color:var(--muted)">/ ${t.kcal} kcal (${pct}%)</div></div>
   <div style="text-align:right"><div style="font-size:11px;color:var(--muted);margin-bottom:4px">Kalan</div><div style="font-family:'Inter',sans-serif;font-weight:700;font-size:22px;color:${t.kcal-tk<0?'var(--acc2)':'var(--muted)'}">${t.kcal-tk}</div></div>`;
   document.getElementById('targetRow').innerHTML=`
     <div class="target-box"><label>Kalori</label><input value="${t.kcal}" type="number" onchange="updateTarget('kcal',this.value)"><div class="tu">kcal</div></div>
