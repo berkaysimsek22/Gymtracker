@@ -161,6 +161,11 @@ button:active{transform:scale(.97)}
 .auth-err{font-size:11px;color:var(--danger);margin-top:8px;text-align:center;padding:8px;background:rgba(239,68,68,.1);border-radius:var(--r-sm);display:none}
 .auth-err.show{display:block}
 .auth-info{font-size:11px;color:var(--text-muted);text-align:center;margin-top:12px;line-height:1.5}
+.auth-apple-btn{width:100%;min-height:48px;padding:12px 24px;border-radius:12px;background:#000;border:1px solid #2a2a2a;color:#fff;font-size:14px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;transition:opacity .2s}
+.auth-apple-btn:hover{opacity:.85}
+.auth-apple-btn:disabled{opacity:.5;cursor:not-allowed}
+.auth-divider{display:flex;align-items:center;gap:10px;margin:18px 0;color:var(--text-muted);font-size:11px}
+.auth-divider::before,.auth-divider::after{content:'';flex:1;height:1px;background:var(--border)}
 
 /* Global header kaldirildi (avatar/streak/cikis) - cikis artik sadece Profil
    ekraninda; streak bilgisi zaten Ana Sayfa'nin stats row'unda var. Notch/
@@ -569,6 +574,11 @@ button:active{transform:scale(.97)}
         <button class="auth-tab active" onclick="switchAuthTab('login')">Giriş Yap</button>
         <button class="auth-tab" onclick="switchAuthTab('register')">Kayıt Ol</button>
       </div>
+      <!-- Apple ile giriş/kayıt - OAuth tek adımda ikisini de hallediyor,
+           bu yüzden sekmeden bağımsız her zaman görünüyor. -->
+      <button class="auth-apple-btn" id="appleAuthBtn" onclick="signInWithApple()">🍎 Apple ile Devam Et</button>
+      <div style="font-size:10px;color:var(--text-muted);text-align:center;margin-top:8px;line-height:1.4">Devam ederek <a href="privacy.html" target="_blank" style="color:var(--acc)">Gizlilik Politikası</a>'nı kabul etmiş olursun.</div>
+      <div class="auth-divider">veya e-posta ile</div>
       <!-- Login Form -->
       <div id="loginForm">
         <div class="auth-field"><label>E-posta</label><input class="auth-input" id="loginEmail" type="email" placeholder="ornek@email.com" onkeydown="if(event.key==='Enter')login()"></div>
@@ -966,6 +976,25 @@ async function register() {
   btn.disabled = false; btn.textContent = 'Kayıt Ol';
   if(error) showAuthErr(error.message);
   else showAuthErr('✅ Kayıt başarılı! Antrenörün seni aktive edecek. Şimdi giriş yapabilirsin.');
+}
+
+// Apple (iCloud hesabı) ile giriş/kayıt - OAuth tek akış, Supabase ilk
+// girişte kullanıcıyı otomatik oluşturuyor (ayrı bir "kayıt" adımı yok).
+// Tarayıcı Apple'ın giriş sayfasına yönlendirilip aynı sayfaya geri döner;
+// dönüşte sb (detectSessionInUrl varsayılan açık) oturumu kendisi algılar,
+// onAuthStateChange'teki SIGNED_IN dalı geri kalanı (loadProfile vb.) halleder.
+async function signInWithApple() {
+  const btn = document.getElementById('appleAuthBtn');
+  if(btn){ btn.disabled = true; btn.textContent = 'Yönlendiriliyor...'; }
+  const {error} = await sb.auth.signInWithOAuth({
+    provider: 'apple',
+    options: { redirectTo: window.location.origin + window.location.pathname },
+  });
+  if(error){
+    showAuthErr('Apple ile giriş başarısız: ' + error.message);
+    if(btn){ btn.disabled = false; btn.textContent = '🍎 Apple ile Devam Et'; }
+  }
+  // Hata yoksa tarayici zaten Apple'a yonlendi - burasi hic calismayabilir.
 }
 
 async function logout() {
