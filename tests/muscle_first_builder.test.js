@@ -87,6 +87,8 @@ console.log('== exercisesForMuscleGroup ==');
 {
   const parts = [
     extractConst('EXERCISE_DB'),
+    extractConst('EXERCISE_TIER_ORDER'),
+    extractConst('EXERCISE_TIER_COLORS'),
     extractConst('GROUP_TO_EXDB_TAG'),
     extractConst('COMPOUND_EXERCISE_NAMES'),
     extractConst('ISOLATION_EXERCISE_NAMES'),
@@ -119,10 +121,33 @@ console.log('== exercisesForMuscleGroup ==');
   test('compound hareketler İZOLASYONLARDAN önce gelir (sortExercisesCompoundFirst uygulanmış)', () => {
     setCustom([]);
     const list = exercisesForMuscleGroup('pectoral');
-    const idxBench = list.findIndex(e => e.name === 'Incline Bench Press'); // compound
-    const idxFly = list.findIndex(e => e.name === 'Cable Fly'); // izolasyon
+    const idxBench = list.findIndex(e => e.name === 'Incline Bench Press'); // compound, S tier
+    const idxFly = list.findIndex(e => e.name === 'Pec Deck'); // izolasyon, B tier
     assert.ok(idxBench !== -1 && idxFly !== -1);
     assert.ok(idxBench < idxFly, 'compound hareket izolasyondan once listelenmeli');
+  });
+  test('liste TIER\'e göre sıralanır: S önce, D en sona (aynı tier içinde compound-önce korunur)', () => {
+    setCustom([]);
+    const list = exercisesForMuscleGroup('pectoral');
+    const idxInclineS = list.findIndex(e => e.name === 'Incline Bench Press'); // S
+    const idxDipA = list.findIndex(e => e.name === 'Dip'); // A
+    const idxFlyB = list.findIndex(e => e.name === 'Dumbbell Fly'); // B
+    assert.ok(idxInclineS < idxDipA, 'S tier A tier\'den once gelmeli');
+    assert.ok(idxDipA < idxFlyB, 'A tier B tier\'den once gelmeli');
+  });
+  test('EXERCISE_DB\'deki her hareketin geçerli bir tier\'i var (S/A/B/C/D)', () => {
+    setCustom([]);
+    const all = ['pectoral','lat','rhomboid','traps','front_delt','side_delt','rear_delt','biceps','triceps','brachialis','quad','hamstring','glute','calves','abs']
+      .flatMap(g => exercisesForMuscleGroup(g));
+    const dbOnly = all.filter(e => !e._custom);
+    assert.ok(dbOnly.length > 0);
+    dbOnly.forEach(e => assert.ok(['S','A','B','C','D'].includes(e.tier), `${e.name} gecersiz tier: ${e.tier}`));
+  });
+  test('kullanıcının kendi eklediği (custom) hareketlerde tier YOK ve listenin en sonuna düşer', () => {
+    setCustom([{ name: 'Spider Curl', muscle: 'Kol', muscles: ['biceps'], sets: 3, reps: '10-12', restSec: 90, tip: null, _custom: true, _customId: 'x' }]);
+    const list = exercisesForMuscleGroup('biceps');
+    assert.strictEqual(list[list.length - 1].name, 'Spider Curl');
+    assert.strictEqual(list[list.length - 1].tier, undefined);
   });
 }
 

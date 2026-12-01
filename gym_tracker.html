@@ -6740,6 +6740,10 @@ function exercisesForMuscleGroup(groupId){
   if(!tag) return [];
   const list = allExerciseDb().filter(e=>(e.muscles||[]).includes(tag));
   sortExercisesCompoundFirst(list);
+  // tier'ı olmayanlar (kullanıcının kendi eklediği custom hareketler) en sona
+  // düşer - ama aynı tier içindeki compound-önce sıralamasını bozmaz (stable sort).
+  const rank = t => (t && EXERCISE_TIER_ORDER.hasOwnProperty(t)) ? EXERCISE_TIER_ORDER[t] : 99;
+  list.sort((a,b)=>rank(a.tier)-rank(b.tier));
   return list;
 }
 function openMuscleExercisePicker(groupId){
@@ -6750,9 +6754,12 @@ function openMuscleExercisePicker(groupId){
   window._mfPickerList = list;
   const rows = list.length ? list.map((ex,i)=>`
     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid rgba(255,255,255,.06)">
-      <div style="min-width:0">
-        <div style="font-size:13px;font-weight:600">${ex.name}${ex._custom?' <span style="color:var(--acc);font-size:10px">· Senin</span>':''}</div>
-        <div style="font-size:10px;color:var(--muted);margin-top:2px">${ex.muscle||''} · ${ex.sets||3}×${ex.reps||'10-12'}</div>
+      <div style="display:flex;align-items:center;gap:10px;min-width:0">
+        ${ex.tier?`<span style="flex-shrink:0;width:22px;height:22px;border-radius:6px;background:${EXERCISE_TIER_COLORS[ex.tier]};color:#141414;font-size:12px;font-weight:800;display:flex;align-items:center;justify-content:center">${ex.tier}</span>`:''}
+        <div style="min-width:0">
+          <div style="font-size:13px;font-weight:600">${ex.name}${ex._custom?' <span style="color:var(--acc);font-size:10px">· Senin</span>':''}</div>
+          <div style="font-size:10px;color:var(--muted);margin-top:2px">${ex.muscle||''} · ${ex.sets||3}×${ex.reps||'10-12'}</div>
+        </div>
       </div>
       <button class="btn btn-acc btn-sm" style="flex-shrink:0" onclick="pickMuscleFirstExercise(${i})">+ Ekle</button>
     </div>`).join('') : '<div class="empty-state">Bu kas grubu için hareket bulunamadı.</div>';
@@ -8074,82 +8081,90 @@ sb.auth.onAuthStateChange((event, session) => {
 // Handle Supabase redirect tokens in URL hash
 
 // ── EXERCISE DATABASE ──
+// tier: S/A/B/C/D - kas başına genel "bang-for-buck" sıralaması (uyarılma/
+// yorgunluk oranı, yüklenebilirlik, ROM/gerilim kalitesi). Tek bir hareket
+// birden fazla kasta geçiyorsa (ör. Dip: göğüs+triceps) TEK bir tier
+// taşır - kas bazlı ayrı tier YOK (kapsam dışı, EXERCISE_DB'nin şemasını
+// basit tutmak için). Kullanıcının kendi eklediği (custom) hareketlerde
+// tier YOK - bilmediğimiz bir şeyi uydurmuyoruz.
 const EXERCISE_DB = [
   // GLUTE
-  {name:'Hip Thrust',muscle:'Glute Maximus',muscles:['glute_max'],sets:4,reps:'12-10-8-6',restSec:120,tip:"Son sette failure'a yaklaş"},
-  {name:'Romanian Deadlift',muscle:'Glute Maximus · Hamstring',muscles:['glute_max','hamstring'],sets:3,reps:'10,8,8',restSec:90,tip:'3 sn eksentrik, gerin hisset'},
-  {name:'Bulgarian Split Squat',muscle:'Glute Max + Medius',muscles:['glute_max','glute_med'],sets:3,reps:'10,8',restSec:90,tip:'Yavaş kontrol, derinliği koru'},
-  {name:'Sumo Squat',muscle:'Glute Medius · Quad',muscles:['glute_med','quad'],sets:4,reps:'12-10-8-6',restSec:120,tip:'%80 eforla çalış'},
-  {name:'Step Up',muscle:'Glute Medius + Minimus',muscles:['glute_med'],sets:3,reps:'10',restSec:60,tip:'Topuktan it'},
-  {name:'Walking Lunge',muscle:'Glute Max + Quad',muscles:['glute_max','quad'],sets:3,reps:'12',restSec:60,tip:'Adım uzun'},
-  {name:'Smith Machine Lunge',muscle:'Glute Max + Medius',muscles:['glute_max','glute_med'],sets:3,reps:'10',restSec:90,tip:'Kontrollü in'},
-  {name:'Hip Abduction',muscle:'Glute Medius',muscles:['glute_med'],sets:4,reps:'15',restSec:60,tip:'Son sette drop set'},
-  {name:'Machine Kick Back',muscle:'Glute Maximus',muscles:['glute_max'],sets:3,reps:'15',restSec:60,tip:'1 sn sıkıştır'},
-  {name:'Cable Kickback',muscle:'Glute Maximus',muscles:['glute_max'],sets:3,reps:'15',restSec:60,tip:'Tepe noktada sıkıştır'},
-  {name:'Roman Chair Back Ext',muscle:'Glute Maximus · Erector',muscles:['glute_max'],sets:3,reps:'12',restSec:60,tip:null},
+  {name:'Hip Thrust',muscle:'Glute Maximus',muscles:['glute_max'],sets:4,reps:'12-10-8-6',restSec:120,tip:"Son sette failure'a yaklaş",tier:'S'},
+  {name:'Romanian Deadlift',muscle:'Glute Maximus · Hamstring',muscles:['glute_max','hamstring'],sets:3,reps:'10,8,8',restSec:90,tip:'3 sn eksentrik, gerin hisset',tier:'S'},
+  {name:'Bulgarian Split Squat',muscle:'Glute Max + Medius',muscles:['glute_max','glute_med'],sets:3,reps:'10,8',restSec:90,tip:'Yavaş kontrol, derinliği koru',tier:'A'},
+  {name:'Sumo Squat',muscle:'Glute Medius · Quad',muscles:['glute_med','quad'],sets:4,reps:'12-10-8-6',restSec:120,tip:'%80 eforla çalış',tier:'B'},
+  {name:'Step Up',muscle:'Glute Medius + Minimus',muscles:['glute_med'],sets:3,reps:'10',restSec:60,tip:'Topuktan it',tier:'B'},
+  {name:'Walking Lunge',muscle:'Glute Max + Quad',muscles:['glute_max','quad'],sets:3,reps:'12',restSec:60,tip:'Adım uzun',tier:'B'},
+  {name:'Smith Machine Lunge',muscle:'Glute Max + Medius',muscles:['glute_max','glute_med'],sets:3,reps:'10',restSec:90,tip:'Kontrollü in',tier:'C'},
+  {name:'Hip Abduction',muscle:'Glute Medius',muscles:['glute_med'],sets:4,reps:'15',restSec:60,tip:'Son sette drop set',tier:'B'},
+  {name:'Machine Kick Back',muscle:'Glute Maximus',muscles:['glute_max'],sets:3,reps:'15',restSec:60,tip:'1 sn sıkıştır',tier:'B'},
+  {name:'Cable Kickback',muscle:'Glute Maximus',muscles:['glute_max'],sets:3,reps:'15',restSec:60,tip:'Tepe noktada sıkıştır',tier:'B'},
+  {name:'Roman Chair Back Ext',muscle:'Glute Maximus · Erector',muscles:['glute_max'],sets:3,reps:'12',restSec:60,tip:null,tier:'C'},
   // QUAD
-  {name:'Back Squat',muscle:'Quadriceps · Glute',muscles:['quad','glute_max'],sets:4,reps:'8,8,6,6',restSec:150,tip:'Kalça geri it'},
-  {name:'Front Squat',muscle:'Quadriceps',muscles:['quad'],sets:4,reps:'8,6,6',restSec:120,tip:'Gövde dik'},
-  {name:'Leg Press',muscle:'Quadriceps · Glute',muscles:['quad','glute_max'],sets:4,reps:'12,10,10',restSec:90,tip:'Dar duruş → quad dominant'},
-  {name:'Smith Machine Squat',muscle:'Quadriceps · Glute',muscles:['quad','glute_max'],sets:4,reps:'12,10,8',restSec:90,tip:"Failure'a güvenle git"},
-  {name:'Hack Squat',muscle:'Quadriceps',muscles:['quad'],sets:4,reps:'10,8,8',restSec:120,tip:'Tam aşağı in'},
-  {name:'Leg Extension',muscle:'Quadriceps',muscles:['quad'],sets:3,reps:'15',restSec:60,tip:'Tepe noktada 1-2 sn tut'},
+  {name:'Back Squat',muscle:'Quadriceps · Glute',muscles:['quad','glute_max'],sets:4,reps:'8,8,6,6',restSec:150,tip:'Kalça geri it',tier:'S'},
+  {name:'Front Squat',muscle:'Quadriceps',muscles:['quad'],sets:4,reps:'8,6,6',restSec:120,tip:'Gövde dik',tier:'A'},
+  {name:'Leg Press',muscle:'Quadriceps · Glute',muscles:['quad','glute_max'],sets:4,reps:'12,10,10',restSec:90,tip:'Dar duruş → quad dominant',tier:'A'},
+  {name:'Smith Machine Squat',muscle:'Quadriceps · Glute',muscles:['quad','glute_max'],sets:4,reps:'12,10,8',restSec:90,tip:"Failure'a güvenle git",tier:'B'},
+  {name:'Hack Squat',muscle:'Quadriceps',muscles:['quad'],sets:4,reps:'10,8,8',restSec:120,tip:'Tam aşağı in',tier:'A'},
+  {name:'Leg Extension',muscle:'Quadriceps',muscles:['quad'],sets:3,reps:'15',restSec:60,tip:'Tepe noktada 1-2 sn tut',tier:'B'},
   // HAMSTRING
-  {name:'Good Morning',muscle:'Hamstring · Glute · Erector',muscles:['hamstring','glute_max'],sets:3,reps:'10',restSec:90,tip:'Hafif ağırlık'},
-  {name:'Seated Leg Curl',muscle:'Hamstring',muscles:['hamstring'],sets:3,reps:'12',restSec:60,tip:'Öne eğilerek yap bonus'},
-  {name:'Lying Leg Curl',muscle:'Hamstring',muscles:['hamstring'],sets:3,reps:'12',restSec:60,tip:'Kontrollü'},
-  {name:'Nordic Curl',muscle:'Hamstring',muscles:['hamstring'],sets:3,reps:'6',restSec:90,tip:'Eksentrik güç için'},
+  {name:'Good Morning',muscle:'Hamstring · Glute · Erector',muscles:['hamstring','glute_max'],sets:3,reps:'10',restSec:90,tip:'Hafif ağırlık',tier:'B'},
+  {name:'Seated Leg Curl',muscle:'Hamstring',muscles:['hamstring'],sets:3,reps:'12',restSec:60,tip:'Öne eğilerek yap bonus',tier:'S'},
+  {name:'Lying Leg Curl',muscle:'Hamstring',muscles:['hamstring'],sets:3,reps:'12',restSec:60,tip:'Kontrollü',tier:'A'},
+  {name:'Nordic Curl',muscle:'Hamstring',muscles:['hamstring'],sets:3,reps:'6',restSec:90,tip:'Eksentrik güç için',tier:'A'},
   // CHEST
-  {name:'Incline Bench Press',muscle:'Pectoral (Üst)',muscles:['chest'],sets:4,reps:'8,8,6,6',restSec:120,tip:'Barbell öncelikli'},
-  {name:'Flat Bench Press',muscle:'Pectoral',muscles:['chest'],sets:4,reps:'8,8,6,6',restSec:120,tip:'Tam ROM'},
-  {name:'Dip',muscle:'Alt Pectoral · Triceps',muscles:['chest','triceps'],sets:3,reps:'AMRAP',restSec:90,tip:'Öne eğil → göğüs dominant'},
-  {name:'Dumbbell Fly',muscle:'Pectoral (İzolasyon)',muscles:['chest'],sets:3,reps:'12',restSec:60,tip:'Derin germe'},
-  {name:'Cable Fly',muscle:'Pectoral (İzolasyon)',muscles:['chest'],sets:3,reps:'12-15',restSec:60,tip:'Kablo ileriye al'},
-  {name:'Pec Deck',muscle:'Pectoral (İzolasyon)',muscles:['chest'],sets:3,reps:'15',restSec:60,tip:'Tam kapanış'},
-  {name:'One Arm Cable Crossover',muscle:'Pectoral (İzolasyon)',muscles:['chest'],sets:3,reps:'12-15',restSec:60,tip:'Tek kol, çapraz çek, tepe noktada sık'},
+  {name:'Incline Bench Press',muscle:'Pectoral (Üst)',muscles:['chest'],sets:4,reps:'8,8,6,6',restSec:120,tip:'Barbell öncelikli',tier:'S'},
+  {name:'Flat Bench Press',muscle:'Pectoral',muscles:['chest'],sets:4,reps:'8,8,6,6',restSec:120,tip:'Tam ROM',tier:'S'},
+  {name:'Dip',muscle:'Alt Pectoral · Triceps',muscles:['chest','triceps'],sets:3,reps:'AMRAP',restSec:90,tip:'Öne eğil → göğüs dominant',tier:'A'},
+  {name:'Dumbbell Fly',muscle:'Pectoral (İzolasyon)',muscles:['chest'],sets:3,reps:'12',restSec:60,tip:'Derin germe',tier:'B'},
+  {name:'Cable Fly',muscle:'Pectoral (İzolasyon)',muscles:['chest'],sets:3,reps:'12-15',restSec:60,tip:'Kablo ileriye al',tier:'A'},
+  {name:'Pec Deck',muscle:'Pectoral (İzolasyon)',muscles:['chest'],sets:3,reps:'15',restSec:60,tip:'Tam kapanış',tier:'B'},
+  {name:'One Arm Cable Crossover',muscle:'Pectoral (İzolasyon)',muscles:['chest'],sets:3,reps:'12-15',restSec:60,tip:'Tek kol, çapraz çek, tepe noktada sık',tier:'B'},
   // BACK
-  {name:'Pull-Up',muscle:'Latissimus Dorsi · Biceps',muscles:['lat','biceps'],sets:4,reps:'AMRAP',restSec:90,tip:'Ağırlık ekle'},
-  {name:'Chin-Up',muscle:'Latissimus · Biceps',muscles:['lat','biceps'],sets:3,reps:'AMRAP',restSec:90,tip:'Underhand grip'},
-  {name:'Lat Pulldown',muscle:'Latissimus Dorsi',muscles:['lat'],sets:3,reps:'12',restSec:90,tip:'Tam aşağı çek'},
-  {name:'Seated Row',muscle:'Rhomboids · Trapezius',muscles:['mid_back'],sets:3,reps:'10-10-10',restSec:90,tip:'Omuzlar dönmesin'},
-  {name:'Chest Supported Row',muscle:'Rhomboids · Mid Back',muscles:['mid_back'],sets:4,reps:'10,10,8,8',restSec:90,tip:'Saf lat'},
-  {name:'Cable Row',muscle:'Mid Back · Lat',muscles:['mid_back','lat'],sets:3,reps:'12',restSec:90,tip:null},
-  {name:'Barbell Row',muscle:'Latissimus · Mid Back',muscles:['lat','mid_back'],sets:4,reps:'8,8,6',restSec:120,tip:'Göğse çek'},
-  {name:'Face Pull',muscle:'Rear Deltoid · Trapezius',muscles:['rear_delt','mid_back'],sets:3,reps:'15-20',restSec:60,tip:'Omuz sağlığı için mecburi'},
-  {name:'Straight Arm Pushdown',muscle:'Latissimus Dorsi',muscles:['lat'],sets:3,reps:'15',restSec:60,tip:'Lat izolasyonu'},
+  {name:'Pull-Up',muscle:'Latissimus Dorsi · Biceps',muscles:['lat','biceps'],sets:4,reps:'AMRAP',restSec:90,tip:'Ağırlık ekle',tier:'S'},
+  {name:'Chin-Up',muscle:'Latissimus · Biceps',muscles:['lat','biceps'],sets:3,reps:'AMRAP',restSec:90,tip:'Underhand grip',tier:'S'},
+  {name:'Lat Pulldown',muscle:'Latissimus Dorsi',muscles:['lat'],sets:3,reps:'12',restSec:90,tip:'Tam aşağı çek',tier:'A'},
+  {name:'Seated Row',muscle:'Rhomboids · Trapezius',muscles:['mid_back'],sets:3,reps:'10-10-10',restSec:90,tip:'Omuzlar dönmesin',tier:'A'},
+  {name:'Chest Supported Row',muscle:'Rhomboids · Mid Back',muscles:['mid_back'],sets:4,reps:'10,10,8,8',restSec:90,tip:'Saf lat',tier:'S'},
+  {name:'Cable Row',muscle:'Mid Back · Lat',muscles:['mid_back','lat'],sets:3,reps:'12',restSec:90,tip:null,tier:'A'},
+  {name:'Barbell Row',muscle:'Latissimus · Mid Back',muscles:['lat','mid_back'],sets:4,reps:'8,8,6',restSec:120,tip:'Göğse çek',tier:'A'},
+  {name:'Face Pull',muscle:'Rear Deltoid · Trapezius',muscles:['rear_delt','mid_back'],sets:3,reps:'15-20',restSec:60,tip:'Omuz sağlığı için mecburi',tier:'A'},
+  {name:'Straight Arm Pushdown',muscle:'Latissimus Dorsi',muscles:['lat'],sets:3,reps:'15',restSec:60,tip:'Lat izolasyonu',tier:'C'},
   // SHOULDER
-  {name:'Overhead Press',muscle:'Anterior Deltoid · Triceps',muscles:['front_delt','triceps'],sets:4,reps:'8,8,6,6',restSec:120,tip:null},
-  {name:'Shoulder Press',muscle:'Anterior Deltoid · Triceps',muscles:['front_delt','triceps'],sets:3,reps:'12,10,8',restSec:90,tip:null},
-  {name:'Seated DB Shoulder Press',muscle:'Deltoid (Ön/Yan)',muscles:['front_delt','side_delt'],sets:4,reps:'10-12',restSec:90,tip:'Oturarak, kontrollü in'},
-  {name:'Lateral Raise',muscle:'Lateral Deltoid',muscles:['side_delt'],sets:3,reps:'15',restSec:60,tip:'DB veya kablo'},
-  {name:'Cable Lateral Raise',muscle:'Lateral Deltoid',muscles:['side_delt'],sets:4,reps:'15-20',restSec:60,tip:'Sabit gerilim'},
-  {name:'Reverse Pec Deck',muscle:'Posterior Deltoid',muscles:['rear_delt'],sets:3,reps:'15',restSec:60,tip:'Arka delt'},
+  {name:'Overhead Press',muscle:'Anterior Deltoid · Triceps',muscles:['front_delt','triceps'],sets:4,reps:'8,8,6,6',restSec:120,tip:null,tier:'S'},
+  {name:'Shoulder Press',muscle:'Anterior Deltoid · Triceps',muscles:['front_delt','triceps'],sets:3,reps:'12,10,8',restSec:90,tip:null,tier:'A'},
+  {name:'Seated DB Shoulder Press',muscle:'Deltoid (Ön/Yan)',muscles:['front_delt','side_delt'],sets:4,reps:'10-12',restSec:90,tip:'Oturarak, kontrollü in',tier:'A'},
+  {name:'Lateral Raise',muscle:'Lateral Deltoid',muscles:['side_delt'],sets:3,reps:'15',restSec:60,tip:'DB veya kablo',tier:'S'},
+  {name:'Cable Lateral Raise',muscle:'Lateral Deltoid',muscles:['side_delt'],sets:4,reps:'15-20',restSec:60,tip:'Sabit gerilim',tier:'S'},
+  {name:'Reverse Pec Deck',muscle:'Posterior Deltoid',muscles:['rear_delt'],sets:3,reps:'15',restSec:60,tip:'Arka delt',tier:'A'},
   // BICEPS
-  {name:'Barbell Curl',muscle:'Biceps Brachii',muscles:['biceps'],sets:3,reps:'10,10,8',restSec:60,tip:'Wall strict'},
-  {name:'Incline DB Curl',muscle:'Biceps (Uzun Kafa)',muscles:['biceps'],sets:3,reps:'12',restSec:60,tip:'Stretch bias'},
-  {name:'Hammer Curl',muscle:'Brachialis · Biceps',muscles:['biceps'],sets:3,reps:'12',restSec:60,tip:'Cross-body'},
-  {name:'Preacher Curl',muscle:'Biceps (Kısa Kafa)',muscles:['biceps'],sets:3,reps:'12',restSec:60,tip:'Tam ROM'},
-  {name:'Cable Curl',muscle:'Biceps Brachii',muscles:['biceps'],sets:3,reps:'15',restSec:60,tip:'Sabit gerilim'},
-  {name:'Barbell 21s',muscle:'Biceps Brachii',muscles:['biceps'],sets:1,reps:'7+7+7',restSec:90,tip:'3 parça: 7 alt yarı ROM + 7 üst yarı ROM + 7 tam ROM'},
+  {name:'Barbell Curl',muscle:'Biceps Brachii',muscles:['biceps'],sets:3,reps:'10,10,8',restSec:60,tip:'Wall strict',tier:'S'},
+  {name:'Incline DB Curl',muscle:'Biceps (Uzun Kafa)',muscles:['biceps'],sets:3,reps:'12',restSec:60,tip:'Stretch bias',tier:'S'},
+  {name:'Hammer Curl',muscle:'Brachialis · Biceps',muscles:['biceps'],sets:3,reps:'12',restSec:60,tip:'Cross-body',tier:'A'},
+  {name:'Preacher Curl',muscle:'Biceps (Kısa Kafa)',muscles:['biceps'],sets:3,reps:'12',restSec:60,tip:'Tam ROM',tier:'A'},
+  {name:'Cable Curl',muscle:'Biceps Brachii',muscles:['biceps'],sets:3,reps:'15',restSec:60,tip:'Sabit gerilim',tier:'A'},
+  {name:'Barbell 21s',muscle:'Biceps Brachii',muscles:['biceps'],sets:1,reps:'7+7+7',restSec:90,tip:'3 parça: 7 alt yarı ROM + 7 üst yarı ROM + 7 tam ROM',tier:'B'},
   // TRICEPS
-  {name:'Close Grip Bench',muscle:'Triceps · Pectoral',muscles:['triceps','chest'],sets:3,reps:'10',restSec:90,tip:null},
-  {name:'Overhead Triceps Extension',muscle:'Triceps (Uzun Kafa)',muscles:['triceps'],sets:3,reps:'12',restSec:60,tip:'Uzun kafa gerilir'},
-  {name:'JM Press',muscle:'Triceps (Tum Kafalar)',muscles:['triceps'],sets:3,reps:'10',restSec:90,tip:'Skull crusher yerine dirsek-dostu alternatif (ATHLEAN-X)'},
-  {name:'Tricep Pushdown',muscle:'Triceps (Lateral)',muscles:['triceps'],sets:3,reps:'15',restSec:60,tip:'Tepe kasılma'},
-  {name:'Overhead Triceps',muscle:'Triceps',muscles:['triceps'],sets:3,reps:'12',restSec:60,tip:'Overhead → uzun kafa gerilir'},
+  {name:'Close Grip Bench',muscle:'Triceps · Pectoral',muscles:['triceps','chest'],sets:3,reps:'10',restSec:90,tip:null,tier:'S'},
+  {name:'Overhead Triceps Extension',muscle:'Triceps (Uzun Kafa)',muscles:['triceps'],sets:3,reps:'12',restSec:60,tip:'Uzun kafa gerilir',tier:'S'},
+  {name:'JM Press',muscle:'Triceps (Tum Kafalar)',muscles:['triceps'],sets:3,reps:'10',restSec:90,tip:'Skull crusher yerine dirsek-dostu alternatif (ATHLEAN-X)',tier:'A'},
+  {name:'Tricep Pushdown',muscle:'Triceps (Lateral)',muscles:['triceps'],sets:3,reps:'15',restSec:60,tip:'Tepe kasılma',tier:'A'},
+  {name:'Overhead Triceps',muscle:'Triceps',muscles:['triceps'],sets:3,reps:'12',restSec:60,tip:'Overhead → uzun kafa gerilir',tier:'B'},
   // FOREARM
-  {name:'Barbell Wrist Twist',muscle:'Ön Kol (Brachioradialis)',muscles:['forearm'],sets:3,reps:'15-20',restSec:45,tip:'Yavaş, kontrollü rotasyon'},
-  {name:'Wrist Curl',muscle:'Ön Kol (Fleksör)',muscles:['forearm'],sets:3,reps:'15-20',restSec:45,tip:'Tam ROM'},
+  {name:'Barbell Wrist Twist',muscle:'Ön Kol (Brachioradialis)',muscles:['forearm'],sets:3,reps:'15-20',restSec:45,tip:'Yavaş, kontrollü rotasyon',tier:'B'},
+  {name:'Wrist Curl',muscle:'Ön Kol (Fleksör)',muscles:['forearm'],sets:3,reps:'15-20',restSec:45,tip:'Tam ROM',tier:'B'},
   // CALVES
-  {name:'Calf Raise',muscle:'Gastrocnemius · Soleus',muscles:['calves'],sets:4,reps:'15',restSec:45,tip:'Tam aşağı kadar in'},
-  {name:'Seated Calf Raise',muscle:'Soleus',muscles:['calves'],sets:4,reps:'15',restSec:45,tip:'Diz bükülü → soleus'},
+  {name:'Calf Raise',muscle:'Gastrocnemius · Soleus',muscles:['calves'],sets:4,reps:'15',restSec:45,tip:'Tam aşağı kadar in',tier:'S'},
+  {name:'Seated Calf Raise',muscle:'Soleus',muscles:['calves'],sets:4,reps:'15',restSec:45,tip:'Diz bükülü → soleus',tier:'S'},
   // CORE
-  {name:'Plank',muscle:'Core · Transverse Abdominis',muscles:['abs'],sets:3,reps:'30-60 sn',restSec:60,tip:'Kalça hizalı'},
-  {name:'Cable Crunch',muscle:'Rectus Abdominis',muscles:['abs'],sets:3,reps:'15',restSec:60,tip:'Ağırlıklı'},
-  {name:'Hanging Leg Raise',muscle:'Alt Karın · Hip Flexor',muscles:['abs'],sets:3,reps:'12',restSec:60,tip:'Kontrollü'},
-  {name:'Ab Wheel Rollout',muscle:'Core · Latissimus',muscles:['abs','lat'],sets:3,reps:'10',restSec:60,tip:'Tam uzat'},
-  {name:'Leg Curl',muscle:'Hamstring',muscles:['hamstring'],sets:3,reps:'12',restSec:60,tip:'Seated tercih et'},
+  {name:'Plank',muscle:'Core · Transverse Abdominis',muscles:['abs'],sets:3,reps:'30-60 sn',restSec:60,tip:'Kalça hizalı',tier:'B'},
+  {name:'Cable Crunch',muscle:'Rectus Abdominis',muscles:['abs'],sets:3,reps:'15',restSec:60,tip:'Ağırlıklı',tier:'S'},
+  {name:'Hanging Leg Raise',muscle:'Alt Karın · Hip Flexor',muscles:['abs'],sets:3,reps:'12',restSec:60,tip:'Kontrollü',tier:'A'},
+  {name:'Ab Wheel Rollout',muscle:'Core · Latissimus',muscles:['abs','lat'],sets:3,reps:'10',restSec:60,tip:'Tam uzat',tier:'A'},
+  {name:'Leg Curl',muscle:'Hamstring',muscles:['hamstring'],sets:3,reps:'12',restSec:60,tip:'Seated tercih et',tier:'A'},
 ];
+const EXERCISE_TIER_ORDER = {S:0, A:1, B:2, C:3, D:4};
+const EXERCISE_TIER_COLORS = {S:'#f7c948', A:'#22c55e', B:'#38b6ff', C:'#9ca3af', D:'#6b7280'};
 
 // Bölgeye göre ara: pill'e tıklayınca (veya bölge adı birebir yazılınca)
 // EXERCISE_DB'deki o bölgenin TÜM hareketleri, dosyadaki (zaten compound →
