@@ -5103,6 +5103,26 @@ function computeTrendAccuracyPct(actualDailyKgRate, idealDailyKgRate){
   const pct = 100 - (diff/Math.abs(idealDailyKgRate))*100;
   return Math.max(0, Math.min(100, Math.round(pct)));
 }
+// Hedef tahmini paneli için gereken {targetWeight, direction, weeklyChangeKg}
+// - "Beslenme Programı" sihirbazı (Profil sekmesi) doldurulmuşsa onun
+// GERÇEK seçimleri (hedef hız/diyet tipi vb.) kullanılır. Sihirbaz hiç
+// doldurulmamışsa bile, sadece profildeki "Hedef Kilo" alanı doluysa panel
+// yine çalışsın diye standart hız (NUTRITION_GOAL_RATES.standard, %0.5
+// BW/hafta) varsayılır - isDefaulted:true ile bu durum işaretlenir, panelde
+// "varsayılan hız" notu gösterilebilsin diye.
+function effectiveGoalProjectionInput(profile){
+  if(!profile) return null;
+  const prog = profile.nutrition_program;
+  if(prog && prog.targetWeight!=null && prog.direction){
+    return {targetWeight: prog.targetWeight, direction: prog.direction, weeklyChangeKg: prog.weeklyChangeKg, isDefaulted: false};
+  }
+  const w = parseFloat(profile.weight), target = parseFloat(profile.target_weight);
+  if(!(w>0) || isNaN(target)) return null;
+  const diff = target - w;
+  const direction = Math.abs(diff)<0.1 ? 'maintain' : (diff<0 ? 'cut' : 'bulk');
+  const weeklyChangeKg = w * (NUTRITION_GOAL_RATES.standard.pctBW/100);
+  return {targetWeight: target, direction, weeklyChangeKg, isDefaulted: true};
+}
 
 async function renderWeightChart(p){
   const el = document.getElementById('weightChartSection');
@@ -5154,10 +5174,11 @@ async function renderWeightChart(p){
   const diffColor = diff > 0 ? '#ef4444' : '#34d399';
   const diffSign = diff > 0 ? '+' : '';
 
-  // Hedef tahmini: nutrition_program (Profil > Beslenme Programı sihirbazı)
-  // yoksa bu bölüm hiç gösterilmez - grafik eskisi gibi kalır.
+  // Hedef tahmini: "Beslenme Programı" sihirbazı doldurulmuşsa onun gerçek
+  // hızı, doldurulmamışsa (sadece "Hedef Kilo" alanı varsa) standart hız
+  // varsayılarak gösterilir - bkz. effectiveGoalProjectionInput.
   const trend = computeWeightTrend(logs.map(l=>({date:l.date, weight:l.weight})));
-  const program = p.nutrition_program;
+  const program = effectiveGoalProjectionInput(p);
   let projectionHtml = '';
   if(program && program.targetWeight!=null && program.direction && program.direction!=='maintain'){
     const idealRate = idealDailyKgRateFromProgram(program);
@@ -5167,7 +5188,7 @@ async function renderWeightChart(p){
     const accuracy = (trend && idealRate) ? computeTrendAccuracyPct(trend.slopePerDay, idealRate) : null;
     const goalDate = trend ? projectGoalDate(trend, program.targetWeight) : null;
     const rateLine = actualWeeklyKg!=null
-      ? `Güncel trend: <b style="color:var(--text)">${dirArrow} ${Math.abs(actualWeeklyKg)} kg/hafta</b> · Hedef: ${dirArrow} ${Math.abs(idealWeeklyKg)} kg/hafta`
+      ? `Güncel trend: <b style="color:var(--text)">${dirArrow} ${Math.abs(actualWeeklyKg)} kg/hafta</b> · Hedef: ${dirArrow} ${Math.abs(idealWeeklyKg)} kg/hafta${program.isDefaulted?' <span style="color:var(--muted)">(varsayılan standart hız)</span>':''}`
       : '';
     const accHtml = accuracy!=null
       ? `<div style="font-size:11px;color:var(--muted);margin-top:4px">Tahmin Doğruluğu: <b style="color:${accuracy>=70?'#34d399':accuracy>=40?'#eab308':'#ef4444'}">%${accuracy}</b></div>`

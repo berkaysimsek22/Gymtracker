@@ -40,24 +40,39 @@ function extractFunction(name) {
   return src.slice(idx, bodyEnd);
 }
 
+function extractConst(name) {
+  const marker = 'const ' + name + ' = ';
+  const idx = src.indexOf(marker);
+  if (idx === -1) throw new Error('const not found: ' + name);
+  const i = idx + marker.length;
+  const open = src[i];
+  const close = open === '[' ? ']' : open === '{' ? '}' : (() => { throw new Error('unexpected opener for ' + name); })();
+  const end = scanBalanced(src, i, open, close);
+  return src.slice(idx, end);
+}
+
 const sandbox = {};
 const parts = [
+  extractConst('NUTRITION_GOAL_RATES'),
   extractFunction('macroAverageArrow'),
   extractFunction('computeLeanMass'),
   extractFunction('computeWeightTrend'),
   extractFunction('projectGoalDate'),
   extractFunction('idealDailyKgRateFromProgram'),
   extractFunction('computeTrendAccuracyPct'),
+  extractFunction('effectiveGoalProjectionInput'),
 ].join('\n');
 new Function('exports', parts + `
+  exports.NUTRITION_GOAL_RATES = NUTRITION_GOAL_RATES;
   exports.macroAverageArrow = macroAverageArrow;
   exports.computeLeanMass = computeLeanMass;
   exports.computeWeightTrend = computeWeightTrend;
   exports.projectGoalDate = projectGoalDate;
   exports.idealDailyKgRateFromProgram = idealDailyKgRateFromProgram;
   exports.computeTrendAccuracyPct = computeTrendAccuracyPct;
+  exports.effectiveGoalProjectionInput = effectiveGoalProjectionInput;
 `)(sandbox);
-const { macroAverageArrow, computeLeanMass, computeWeightTrend, projectGoalDate, idealDailyKgRateFromProgram, computeTrendAccuracyPct } = sandbox;
+const { macroAverageArrow, computeLeanMass, computeWeightTrend, projectGoalDate, idealDailyKgRateFromProgram, computeTrendAccuracyPct, effectiveGoalProjectionInput, NUTRITION_GOAL_RATES } = sandbox;
 
 let passed = 0, failed = 0;
 function test(name, fn) {
@@ -175,6 +190,37 @@ test('gerçek trend hedeften ÇOK uzaksa (ör. ters yönde) 0\'a sıkışır, ne
 });
 test('hedef oran 0 ise (koruma) null döner - yüzde anlamsız', () => {
   assert.strictEqual(computeTrendAccuracyPct(0.01, 0), null);
+});
+
+console.log('== effectiveGoalProjectionInput (sihirbaz doldurulmamışsa bile Hedef Kilo yeterli olsun) ==');
+test('"Beslenme Programı" sihirbazı doldurulmuşsa onun GERÇEK seçimleri kullanılır (isDefaulted:false)', () => {
+  const p = { weight: 80, target_weight: 70, nutrition_program: { targetWeight: 72, direction: 'cut', weeklyChangeKg: 0.3 } };
+  const r = effectiveGoalProjectionInput(p);
+  assert.strictEqual(r.targetWeight, 72, 'sihirbazdaki hedef kilo (profildeki target_weight değil) kullanılmalı');
+  assert.strictEqual(r.direction, 'cut');
+  assert.strictEqual(r.weeklyChangeKg, 0.3);
+  assert.strictEqual(r.isDefaulted, false);
+});
+test('BUG İSTEĞİ: sihirbaz hiç doldurulmamışsa, sadece "Hedef Kilo" (target_weight) doluysa standart hız varsayılır', () => {
+  const p = { weight: 80, target_weight: 70, nutrition_program: null };
+  const r = effectiveGoalProjectionInput(p);
+  assert.strictEqual(r.targetWeight, 70);
+  assert.strictEqual(r.direction, 'cut');
+  assert.ok(Math.abs(r.weeklyChangeKg - 80 * (NUTRITION_GOAL_RATES.standard.pctBW / 100)) < 1e-9);
+  assert.strictEqual(r.isDefaulted, true, 'varsayılan hızdan geldiği işaretlenmeli');
+});
+test('hedef kilo mevcut kiloya çok yakınsa (fark < 0.1kg) direction "maintain" olur', () => {
+  const p = { weight: 80, target_weight: 80.05, nutrition_program: null };
+  assert.strictEqual(effectiveGoalProjectionInput(p).direction, 'maintain');
+});
+test('kilo ALMA hedefinde (target > weight) direction "bulk" olur', () => {
+  const p = { weight: 70, target_weight: 80, nutrition_program: null };
+  assert.strictEqual(effectiveGoalProjectionInput(p).direction, 'bulk');
+});
+test('ne sihirbaz ne de hedef kilo varsa null döner (panel hiç gösterilmez)', () => {
+  assert.strictEqual(effectiveGoalProjectionInput({ weight: 80, target_weight: null }), null);
+  assert.strictEqual(effectiveGoalProjectionInput({ weight: null, target_weight: 70 }), null);
+  assert.strictEqual(effectiveGoalProjectionInput(null), null);
 });
 
 console.log(`\n${passed} geçti, ${failed} başarısız.`);
