@@ -144,10 +144,15 @@ console.log('== exercisesForMuscleGroup ==');
     dbOnly.forEach(e => assert.ok(['S','A','B','C','D'].includes(e.tier), `${e.name} gecersiz tier: ${e.tier}`));
   });
   test('kullanıcının kendi eklediği (custom) hareketlerde tier YOK ve listenin en sonuna düşer', () => {
-    setCustom([{ name: 'Spider Curl', muscle: 'Kol', muscles: ['biceps'], sets: 3, reps: '10-12', restSec: 90, tip: null, _custom: true, _customId: 'x' }]);
+    setCustom([{ name: 'Kullanıcının Özel Hareketi', muscle: 'Kol', muscles: ['biceps'], sets: 3, reps: '10-12', restSec: 90, tip: null, _custom: true, _customId: 'x' }]);
     const list = exercisesForMuscleGroup('biceps');
-    assert.strictEqual(list[list.length - 1].name, 'Spider Curl');
+    assert.strictEqual(list[list.length - 1].name, 'Kullanıcının Özel Hareketi');
     assert.strictEqual(list[list.length - 1].tier, undefined);
+  });
+  test('Göğüs (pectoral) için artık 15\'ten fazla hareket var (genişletilmiş kütüphane)', () => {
+    setCustom([]);
+    const list = exercisesForMuscleGroup('pectoral');
+    assert.ok(list.length >= 15, `beklenen >=15, bulunan: ${list.length}`);
   });
 }
 
