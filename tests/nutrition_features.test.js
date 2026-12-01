@@ -1,0 +1,182 @@
+// Birim testi: Beslenme/Profil sekmesine eklenen 3 özellik -
+// 1) Kalori Dengesi Göstergesi (calorieBalanceStatus)
+// 2) Vücut Yağ Oranı (%) -> Yağsız Kütle (computeLeanMass)
+// 3) Kilo Trendi + Hedef Tahmini (computeWeightTrend/projectGoalDate/
+//    idealDailyKgRateFromProgram/computeTrendAccuracyPct)
+//
+// Çalıştırmak için: node tests/nutrition_features.test.js
+
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+
+const FILE = path.join(__dirname, '..', 'gym_tracker.html');
+const src = fs.readFileSync(FILE, 'utf-8');
+
+function scanBalanced(s, i, open, close) {
+  let depth = 0, inStr = false, strCh = null;
+  for (; i < s.length; i++) {
+    const c = s[i];
+    if (inStr) { if (c === '\\') { i++; continue; } if (c === strCh) inStr = false; continue; }
+    if (c === '/' && s[i + 1] === '/') { let nl = s.indexOf('\n', i); i = (nl === -1 ? s.length : nl); continue; }
+    if (c === '/' && s[i + 1] === '*') { let end = s.indexOf('*/', i + 2); i = (end === -1 ? s.length : end + 1); continue; }
+    if (c === "'" || c === '"' || c === '`') { inStr = true; strCh = c; continue; }
+    if (c === open) depth++;
+    else if (c === close) { depth--; if (depth === 0) return i + 1; }
+  }
+  throw new Error('dengelenmemiş blok (open=' + open + ')');
+}
+function extractFunction(name) {
+  let marker = 'async function ' + name + '(';
+  let idx = src.indexOf(marker);
+  if (idx === -1) { marker = 'function ' + name + '('; idx = src.indexOf(marker); }
+  if (idx === -1) throw new Error('function not found: ' + name);
+  const parenEnd = scanBalanced(src, idx + marker.length - 1, '(', ')');
+  let i = parenEnd;
+  while (src[i] !== '{') i++;
+  const bodyEnd = scanBalanced(src, i, '{', '}');
+  return src.slice(idx, bodyEnd);
+}
+
+const sandbox = {};
+const parts = [
+  extractFunction('calorieBalanceStatus'),
+  extractFunction('computeLeanMass'),
+  extractFunction('computeWeightTrend'),
+  extractFunction('projectGoalDate'),
+  extractFunction('idealDailyKgRateFromProgram'),
+  extractFunction('computeTrendAccuracyPct'),
+].join('\n');
+new Function('exports', parts + `
+  exports.calorieBalanceStatus = calorieBalanceStatus;
+  exports.computeLeanMass = computeLeanMass;
+  exports.computeWeightTrend = computeWeightTrend;
+  exports.projectGoalDate = projectGoalDate;
+  exports.idealDailyKgRateFromProgram = idealDailyKgRateFromProgram;
+  exports.computeTrendAccuracyPct = computeTrendAccuracyPct;
+`)(sandbox);
+const { calorieBalanceStatus, computeLeanMass, computeWeightTrend, projectGoalDate, idealDailyKgRateFromProgram, computeTrendAccuracyPct } = sandbox;
+
+let passed = 0, failed = 0;
+function test(name, fn) {
+  try { fn(); passed++; console.log('  ok -', name); }
+  catch (e) { failed++; console.error('  FAIL -', name, '\n    ', e.message); }
+}
+
+console.log('== calorieBalanceStatus ==');
+test('hedefi aşınca "Fazla" (kırmızı, ↑)', () => {
+  const r = calorieBalanceStatus(2200, 2000);
+  assert.strictEqual(r.label, 'Fazla');
+  assert.strictEqual(r.icon, '↑');
+});
+test('hedefin 100 kcal altına kadar "Hedefte" (yeşil, 👍) sayılır', () => {
+  assert.strictEqual(calorieBalanceStatus(2000, 2000).label, 'Hedefte');
+  assert.strictEqual(calorieBalanceStatus(1900, 2000).label, 'Hedefte'); // tam sınırda
+  assert.strictEqual(calorieBalanceStatus(1950, 2000).icon, '👍');
+});
+test('100 kcal\'den fazla altındaysa "Eksik" (mavi, ↓)', () => {
+  const r = calorieBalanceStatus(1800, 2000);
+  assert.strictEqual(r.label, 'Eksik');
+  assert.strictEqual(r.icon, '↓');
+});
+test('hedef tanımlı değilse (0/null) null döner', () => {
+  assert.strictEqual(calorieBalanceStatus(1500, 0), null);
+  assert.strictEqual(calorieBalanceStatus(1500, null), null);
+});
+
+console.log('== computeLeanMass (Vücut Yağ Oranı -> Yağsız Kütle) ==');
+test('80kg, %20 yağ -> 64kg yağsız kütle', () => {
+  assert.strictEqual(computeLeanMass(80, 20), 64);
+});
+test('geçersiz/eksik girdilerde null döner (0-50 aralığı dışı dahil)', () => {
+  assert.strictEqual(computeLeanMass(80, null), null);
+  assert.strictEqual(computeLeanMass(80, ''), null);
+  assert.strictEqual(computeLeanMass(0, 20), null);
+  assert.strictEqual(computeLeanMass(80, -1), null);
+  assert.strictEqual(computeLeanMass(80, 51), null);
+});
+test('sınır değerler (0% ve 50%) kabul edilir', () => {
+  assert.strictEqual(computeLeanMass(80, 0), 80);
+  assert.strictEqual(computeLeanMass(80, 50), 40);
+});
+
+console.log('== computeWeightTrend (lineer regresyon) ==');
+test('tam doğrusal, günde -0.1kg azalan bir seri -> slope doğru hesaplanır', () => {
+  // 10 gün arayla 0,10,20,30. kilo: 80, 79, 78, 77 (günde tam -0.1kg)
+  const logs = [
+    { date: '2026-01-01', weight: 80 },
+    { date: '2026-01-11', weight: 79 },
+    { date: '2026-01-21', weight: 78 },
+    { date: '2026-01-31', weight: 77 },
+  ];
+  const t = computeWeightTrend(logs);
+  assert.ok(Math.abs(t.slopePerDay - (-0.1)) < 1e-9, 'slope: ' + t.slopePerDay);
+  assert.ok(Math.abs(t.interceptKg - 80) < 1e-9);
+});
+test('2\'den az kayıtla null döner', () => {
+  assert.strictEqual(computeWeightTrend([]), null);
+  assert.strictEqual(computeWeightTrend([{ date: '2026-01-01', weight: 80 }]), null);
+});
+test('sabit kilo (hiç değişmiyor) -> slope 0', () => {
+  const logs = [
+    { date: '2026-01-01', weight: 75 },
+    { date: '2026-01-08', weight: 75 },
+    { date: '2026-01-15', weight: 75 },
+  ];
+  const t = computeWeightTrend(logs);
+  assert.strictEqual(t.slopePerDay, 0);
+});
+
+console.log('== projectGoalDate ==');
+test('günde -0.1kg giden biri 76kg\'dan 70kg hedefe 60 günde ulaşır', () => {
+  const trend = { slopePerDay: -0.1, interceptKg: 76, t0: new Date('2026-01-01').getTime() };
+  const d = projectGoalDate(trend, 70);
+  assert.ok(d);
+  const expectedDays = (70 - 76) / -0.1; // 60
+  assert.strictEqual(Math.round((d.getTime() - trend.t0) / 86400000), expectedDays);
+});
+test('trend yönü hedeften UZAKLAŞIYORSA (ör. kilo alıyor ama hedef daha düşükse) null döner', () => {
+  const trend = { slopePerDay: 0.05, interceptKg: 76, t0: Date.now() }; // kilo ALIYOR
+  assert.strictEqual(projectGoalDate(trend, 70), null); // ama hedef daha DÜŞÜK -> asla ulaşmaz
+});
+test('trend yatay (sıfıra çok yakın eğim) ise tahmin çıkarılamaz, null döner', () => {
+  const trend = { slopePerDay: 0, interceptKg: 76, t0: Date.now() };
+  assert.strictEqual(projectGoalDate(trend, 70), null);
+});
+test('trend null ise null döner (hata fırlatmaz)', () => {
+  assert.strictEqual(projectGoalDate(null, 70), null);
+});
+
+console.log('== idealDailyKgRateFromProgram ==');
+test('kilo verme (cut) hedefinde NEGATİF günlük oran döner', () => {
+  const r = idealDailyKgRateFromProgram({ direction: 'cut', weeklyChangeKg: 0.35 });
+  assert.ok(r < 0);
+  assert.ok(Math.abs(r - (-0.05)) < 1e-9);
+});
+test('kilo alma (bulk) hedefinde POZİTİF günlük oran döner', () => {
+  const r = idealDailyKgRateFromProgram({ direction: 'bulk', weeklyChangeKg: 0.35 });
+  assert.ok(r > 0);
+});
+test('koruma (maintain) ya da program yoksa 0 döner', () => {
+  assert.strictEqual(idealDailyKgRateFromProgram({ direction: 'maintain', weeklyChangeKg: 0 }), 0);
+  assert.strictEqual(idealDailyKgRateFromProgram(null), 0);
+});
+
+console.log('== computeTrendAccuracyPct ==');
+test('gerçek trend hedefle BİREBİR aynıysa %100 döner', () => {
+  assert.strictEqual(computeTrendAccuracyPct(-0.05, -0.05), 100);
+});
+test('gerçek trend hedefin YARISI kadarsa %50 civarı döner', () => {
+  const r = computeTrendAccuracyPct(-0.025, -0.05);
+  assert.strictEqual(r, 50);
+});
+test('gerçek trend hedeften ÇOK uzaksa (ör. ters yönde) 0\'a sıkışır, negatif olmaz', () => {
+  const r = computeTrendAccuracyPct(0.1, -0.05);
+  assert.strictEqual(r, 0);
+});
+test('hedef oran 0 ise (koruma) null döner - yüzde anlamsız', () => {
+  assert.strictEqual(computeTrendAccuracyPct(0.01, 0), null);
+});
+
+console.log(`\n${passed} geçti, ${failed} başarısız.`);
+if (failed > 0) process.exit(1);

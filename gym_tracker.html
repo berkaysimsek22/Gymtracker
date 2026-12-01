@@ -161,6 +161,11 @@ button:active{transform:scale(.97)}
 .auth-err{font-size:11px;color:var(--danger);margin-top:8px;text-align:center;padding:8px;background:rgba(239,68,68,.1);border-radius:var(--r-sm);display:none}
 .auth-err.show{display:block}
 .auth-info{font-size:11px;color:var(--text-muted);text-align:center;margin-top:12px;line-height:1.5}
+.auth-apple-btn{width:100%;min-height:48px;padding:12px 24px;border-radius:12px;background:#000;border:1px solid #2a2a2a;color:#fff;font-size:14px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;transition:opacity .2s}
+.auth-apple-btn:hover{opacity:.85}
+.auth-apple-btn:disabled{opacity:.5;cursor:not-allowed}
+.auth-divider{display:flex;align-items:center;gap:10px;margin:18px 0;color:var(--text-muted);font-size:11px}
+.auth-divider::before,.auth-divider::after{content:'';flex:1;height:1px;background:var(--border)}
 
 /* Global header kaldirildi (avatar/streak/cikis) - cikis artik sadece Profil
    ekraninda; streak bilgisi zaten Ana Sayfa'nin stats row'unda var. Notch/
@@ -569,6 +574,11 @@ button:active{transform:scale(.97)}
         <button class="auth-tab active" onclick="switchAuthTab('login')">Giriş Yap</button>
         <button class="auth-tab" onclick="switchAuthTab('register')">Kayıt Ol</button>
       </div>
+      <!-- Apple ile giriş/kayıt - OAuth tek adımda ikisini de hallediyor,
+           bu yüzden sekmeden bağımsız her zaman görünüyor. -->
+      <button class="auth-apple-btn" id="appleAuthBtn" onclick="signInWithApple()">🍎 Apple ile Devam Et</button>
+      <div style="font-size:10px;color:var(--text-muted);text-align:center;margin-top:8px;line-height:1.4">Devam ederek <a href="privacy.html" target="_blank" style="color:var(--acc)">Gizlilik Politikası</a>'nı kabul etmiş olursun.</div>
+      <div class="auth-divider">veya e-posta ile</div>
       <!-- Login Form -->
       <div id="loginForm">
         <div class="auth-field"><label>E-posta</label><input class="auth-input" id="loginEmail" type="email" placeholder="ornek@email.com" onkeydown="if(event.key==='Enter')login()"></div>
@@ -966,6 +976,25 @@ async function register() {
   btn.disabled = false; btn.textContent = 'Kayıt Ol';
   if(error) showAuthErr(error.message);
   else showAuthErr('✅ Kayıt başarılı! Antrenörün seni aktive edecek. Şimdi giriş yapabilirsin.');
+}
+
+// Apple (iCloud hesabı) ile giriş/kayıt - OAuth tek akış, Supabase ilk
+// girişte kullanıcıyı otomatik oluşturuyor (ayrı bir "kayıt" adımı yok).
+// Tarayıcı Apple'ın giriş sayfasına yönlendirilip aynı sayfaya geri döner;
+// dönüşte sb (detectSessionInUrl varsayılan açık) oturumu kendisi algılar,
+// onAuthStateChange'teki SIGNED_IN dalı geri kalanı (loadProfile vb.) halleder.
+async function signInWithApple() {
+  const btn = document.getElementById('appleAuthBtn');
+  if(btn){ btn.disabled = true; btn.textContent = 'Yönlendiriliyor...'; }
+  const {error} = await sb.auth.signInWithOAuth({
+    provider: 'apple',
+    options: { redirectTo: window.location.origin + window.location.pathname },
+  });
+  if(error){
+    showAuthErr('Apple ile giriş başarısız: ' + error.message);
+    if(btn){ btn.disabled = false; btn.textContent = '🍎 Apple ile Devam Et'; }
+  }
+  // Hata yoksa tarayici zaten Apple'a yonlendi - burasi hic calismayabilir.
 }
 
 async function logout() {
@@ -5019,6 +5048,49 @@ function toggleRestPause(){
 }
 function addRest(s){restSecs+=s;updRT();}
 
+// Kilo loglarından basit lineer regresyon: logs tarihe göre ARTAN sıralı
+// [{date,weight}...], en az 2 kayıt. slopePerDay kg/gün (negatifse kilo
+// azalıyor demek), t0 regresyonun gün-0 referans zamanı (ms).
+function computeWeightTrend(logs){
+  if(!logs || logs.length < 2) return null;
+  const t0 = new Date(logs[0].date).getTime();
+  const n = logs.length;
+  let sumX=0,sumY=0,sumXY=0,sumXX=0;
+  logs.forEach(l=>{
+    const x = (new Date(l.date).getTime()-t0)/86400000;
+    const y = parseFloat(l.weight);
+    sumX+=x; sumY+=y; sumXY+=x*y; sumXX+=x*x;
+  });
+  const denom = n*sumXX - sumX*sumX;
+  const slopePerDay = denom===0 ? 0 : (n*sumXY - sumX*sumY)/denom;
+  const interceptKg = (sumY - slopePerDay*sumX)/n;
+  return {slopePerDay, interceptKg, t0};
+}
+// trend: computeWeightTrend sonucu. Hedefe ulaşılacak tahmini Date'i
+// döner; trend yönü hedeften uzaklaşıyorsa ya da neredeyse düzse (sıfıra
+// çok yakın eğim) null döner - "mevcut trendle tahmin çıkarılamıyor" demek.
+function projectGoalDate(trend, targetWeight){
+  if(!trend || Math.abs(trend.slopePerDay) < 1e-6) return null;
+  const daysToGoal = (targetWeight - trend.interceptKg) / trend.slopePerDay;
+  if(daysToGoal < 0) return null;
+  return new Date(trend.t0 + daysToGoal*86400000);
+}
+// nutrition_program'daki yöne göre işaretli günlük hedef değişim (kg/gün) -
+// kilo verirken negatif, alırken pozitif, korumada 0.
+function idealDailyKgRateFromProgram(program){
+  if(!program || !program.direction || program.direction==='maintain') return 0;
+  const sign = program.direction==='cut' ? -1 : 1;
+  return sign * (program.weeklyChangeKg||0) / 7;
+}
+// Gerçek trendin hedef hıza ne kadar yakın olduğunu 0-100 arası yüzdeye
+// çevirir. Hedef hız 0'sa (koruma) anlamsız olur, null döner.
+function computeTrendAccuracyPct(actualDailyKgRate, idealDailyKgRate){
+  if(!idealDailyKgRate) return null;
+  const diff = Math.abs(actualDailyKgRate - idealDailyKgRate);
+  const pct = 100 - (diff/Math.abs(idealDailyKgRate))*100;
+  return Math.max(0, Math.min(100, Math.round(pct)));
+}
+
 async function renderWeightChart(p){
   const el = document.getElementById('weightChartSection');
   if(!el) return;
@@ -5068,7 +5140,35 @@ async function renderWeightChart(p){
   const diff = (last.w - first.w).toFixed(1);
   const diffColor = diff > 0 ? '#ef4444' : '#34d399';
   const diffSign = diff > 0 ? '+' : '';
-  
+
+  // Hedef tahmini: nutrition_program (Profil > Beslenme Programı sihirbazı)
+  // yoksa bu bölüm hiç gösterilmez - grafik eskisi gibi kalır.
+  const trend = computeWeightTrend(logs.map(l=>({date:l.date, weight:l.weight})));
+  const program = p.nutrition_program;
+  let projectionHtml = '';
+  if(program && program.targetWeight!=null && program.direction && program.direction!=='maintain'){
+    const idealRate = idealDailyKgRateFromProgram(program);
+    const actualWeeklyKg = trend ? Math.round(trend.slopePerDay*7*100)/100 : null;
+    const idealWeeklyKg = Math.round(idealRate*7*100)/100;
+    const dirArrow = program.direction==='cut' ? '↓' : '↑';
+    const accuracy = (trend && idealRate) ? computeTrendAccuracyPct(trend.slopePerDay, idealRate) : null;
+    const goalDate = trend ? projectGoalDate(trend, program.targetWeight) : null;
+    const rateLine = actualWeeklyKg!=null
+      ? `Güncel trend: <b style="color:var(--text)">${dirArrow} ${Math.abs(actualWeeklyKg)} kg/hafta</b> · Hedef: ${dirArrow} ${Math.abs(idealWeeklyKg)} kg/hafta`
+      : '';
+    const accHtml = accuracy!=null
+      ? `<div style="font-size:11px;color:var(--muted);margin-top:4px">Tahmin Doğruluğu: <b style="color:${accuracy>=70?'#34d399':accuracy>=40?'#eab308':'#ef4444'}">%${accuracy}</b></div>`
+      : '';
+    const dateHtml = goalDate
+      ? `<div style="font-size:12px;color:var(--acc);margin-top:6px;font-weight:700">🎯 Hedef Tahmini: ${fmtShortDate(goalDate)}</div>`
+      : `<div style="font-size:11px;color:var(--muted);margin-top:6px">Mevcut trendle hedef tahmini çıkarılamıyor.</div>`;
+    projectionHtml = `<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
+      <div style="font-size:11px;color:var(--text)">${rateLine}</div>
+      ${accHtml}
+      ${dateHtml}
+    </div>`;
+  }
+
   el.innerHTML = '<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:14px">'
     +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">'
     +'<h3 style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--muted)">⚖️ Kilo Grafiği</h3>'
@@ -5081,6 +5181,7 @@ async function renderWeightChart(p){
     +'<path d="'+pathD+'" fill="none" stroke="#e85d04" stroke-width="2" stroke-linejoin="round"/>'
     +yLabels+xLabels+dots
     +'</svg>'
+    +projectionHtml
     +'</div>';
 }
 
@@ -5571,6 +5672,17 @@ async function toggleSuppTaken(suppId, dateStr, currentlyTaken){
   renderSuppTrackCard(uid);
 }
 
+// Günlük alınan kalori ile hedefi karşılaştırır: hedefi aşmışsa "Fazla",
+// hedefin 100 kcal altına kadar makul sapma sayılıp "Hedefte", 100
+// kcal'den fazla altındaysa "Eksik" döner. Hedef tanımlı değilse null.
+function calorieBalanceStatus(consumedKcal, targetKcal){
+  if(!(targetKcal>0)) return null;
+  const diff = (consumedKcal||0) - targetKcal;
+  if(diff > 0) return {status:'over', icon:'↑', label:'Fazla', color:'#ef4444'};
+  if(diff >= -100) return {status:'onTarget', icon:'👍', label:'Hedefte', color:'#22c55e'};
+  return {status:'under', icon:'↓', label:'Eksik', color:'#38b6ff'};
+}
+
 async function renderNutrition(){
   const p=activeProfile();const uid=p?.id;if(!uid)return;
   computeHeaderStats(p).then(renderNutSummaryPill);
@@ -5586,7 +5698,9 @@ async function renderNutrition(){
     <div class="macro-box"><div class="mv" style="color:#f59e0b">${tc}g</div><div class="ml">Karbonhidrat</div><div class="mp">${t.carb}g hedef</div><div class="nut-bar"><div class="nut-bar-fill" style="width:${Math.min(100,Math.round(tc/t.carb*100))}%;background:#f59e0b"></div></div></div>
     <div class="macro-box"><div class="mv" style="color:#8b5cf6">${tf}g</div><div class="ml">Yağ</div><div class="mp">${t.fat}g hedef</div><div class="nut-bar"><div class="nut-bar-fill" style="width:${Math.min(100,Math.round(tf/t.fat*100))}%;background:#8b5cf6"></div></div></div>`;
   const pct=Math.min(100,Math.round(tk/t.kcal*100));
-  document.getElementById('calTotal').innerHTML=`<div><div class="cv" style="color:${pct>100?'var(--acc2)':'var(--acc)'}">${tk}</div><div style="font-size:11px;color:var(--muted)">/ ${t.kcal} kcal (${pct}%)</div></div>
+  const balance=calorieBalanceStatus(tk, t.kcal);
+  const balanceHtml=balance?`<div style="margin-top:4px;font-size:11px;font-weight:700;color:${balance.color}">${balance.icon} ${balance.label}</div>`:'';
+  document.getElementById('calTotal').innerHTML=`<div><div class="cv" style="color:${pct>100?'var(--acc2)':'var(--acc)'}">${tk}</div><div style="font-size:11px;color:var(--muted)">/ ${t.kcal} kcal (${pct}%)</div>${balanceHtml}</div>
   <div style="text-align:right"><div style="font-size:11px;color:var(--muted);margin-bottom:4px">Kalan</div><div style="font-family:'Inter',sans-serif;font-weight:700;font-size:22px;color:${t.kcal-tk<0?'var(--acc2)':'var(--muted)'}">${t.kcal-tk}</div></div>`;
   document.getElementById('targetRow').innerHTML=`
     <div class="target-box"><label>Kalori</label><input value="${t.kcal}" type="number" onchange="updateTarget('kcal',this.value)"><div class="tu">kcal</div></div>
@@ -6615,11 +6729,17 @@ function renderWoWeekTable(){
   const header = _woSplitMeta ? `<h3 style="font-family:'Inter',sans-serif;font-weight:700;font-size:24px;letter-spacing:.5px">${_woSplitMeta.name}</h3><p style="font-size:11px;color:var(--muted);margin:4px 0 14px;line-height:1.6">${_woSplitMeta.tagline}</p>${altToggle}` : '';
   const applyBtn = _woSplitMeta && canEdit() ? `<button class="btn btn-acc" style="width:100%;margin-top:12px" onclick="${_woSplitMeta.isCustom?'applyCustomSplit()':`applyPopularSplit('${_woSplitMeta.id}')`}">🚀 Bu Split'i Uygula</button>` : '';
   const analyzeBtn = `<button class="btn btn-outline btn-sm" style="width:100%;margin-top:12px" onclick="showProgramMuscleAnalysis()">📊 Analizi Gör</button>`;
+  // "Şu Anki Programım" görünümünde (henüz UYGULANMAMIŞ bir split önizlemesi
+  // değil, canlı/aktif program) başka bir split'e geçmek için tek dokunuşluk
+  // kısayol - eskiden sadece "← Split Listesi"yle geri çıkıp oradan
+  // seçilebiliyordu, buton olarak ayrıca da gösteriliyor.
+  const changeSplitBtn = (!_woSplitMeta && canEdit()) ? `<button class="btn btn-outline btn-sm" style="width:100%;margin-top:10px" onclick="renderWoSplit(document.getElementById('woContent'))">🔁 Split'i Değiştir</button>` : '';
   const backAction = _woSplitMeta?.isCustom ? 'renderCustomSplitBuilder()' : `renderWoSplit(document.getElementById('woContent'))`;
   el.innerHTML = `<button class="btn btn-outline btn-sm" style="margin-bottom:12px" onclick="${backAction}">← ${_woSplitMeta?.isCustom?'Gün/Öncelik Seçimi':'Split Listesi'}</button>
     ${header}
     <div class="wo-week-table">${rows}</div>
     ${analyzeBtn}
+    ${changeSplitBtn}
     ${applyBtn}`;
 }
 
@@ -6676,7 +6796,11 @@ function showWoDayDetail(i){
       <div class="aef-field"><label>Koç İpucu</label><input class="aef-input" id="aef-tip" placeholder="ör: Son sette failure"></div>
     </div>
     <button class="btn btn-acc" onclick="addExToPreview()">+ Egzersiz Ekle</button></div>` : '';
-  el.innerHTML = `<div style="display:flex;gap:8px;margin-bottom:12px"><button class="btn btn-outline btn-sm" onclick="renderWoWeekTable()">← Hafta</button>${editToggle}</div>
+  // "Şu Anki Programım"ı (canlı/aktif program) gün detayından çıkarken, önce
+  // haftaya dönüp sonra "← Split Listesi"ne basmaya gerek kalmadan buradan
+  // da doğrudan başka bir split'e geçilebilsin diye.
+  const changeSplitBtnDetail = (!_woSplitMeta && canEdit()) ? `<button class="btn btn-outline btn-sm" onclick="renderWoSplit(document.getElementById('woContent'))">🔁 Split'i Değiştir</button>` : '';
+  el.innerHTML = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><button class="btn btn-outline btn-sm" onclick="renderWoWeekTable()">← Hafta</button>${editToggle}${changeSplitBtnDetail}</div>
     ${muscleLiveHtml}
     <div class="wo-day-card"><h4>${day.name} <span>${day.day}${sub?' · '+sub:''}</span></h4>${exsHtml}</div>${addForm}`;
 }
@@ -9208,7 +9332,7 @@ const ONBOARD_ATHLETIC_OPTIONS = [
 // onboarding-fields-column.sql) henuz calistirilmamissa 'column not found'
 // hatasi TUM profil kaydini basarisiz kilardi (exercise_name/'ts' alanlarinda
 // yasanan hatayla ayni sinif) - bu kolonlari cikarip bir kez daha deniyoruz.
-const ONBOARD_NEW_COLUMNS = ['exercise_frequency','body_fat_range','weight_trend','weight_history','athletic_level'];
+const ONBOARD_NEW_COLUMNS = ['exercise_frequency','body_fat_range','weight_trend','weight_history','athletic_level','body_fat_pct'];
 async function updateProfileSafe(id, fields){
   let {error} = await sb.from('profiles').update(fields).eq('id', id);
   if(error && /column/i.test(error.message||'')){
@@ -9362,6 +9486,22 @@ async function finishOnboarding(){
   renderAll();
 }
 
+// Vücut yağ oranı (%) + kilodan yağsız kütleyi hesaplar. Geçersiz/eksik
+// girdide null döner (önizleme alanı boş kalır, hata fırlatmaz).
+function computeLeanMass(weightKg, bodyFatPct){
+  const w = parseFloat(weightKg), bf = parseFloat(bodyFatPct);
+  if(!(w>0) || isNaN(bf) || bf<0 || bf>50) return null;
+  return Math.round(w*(1-bf/100)*10)/10;
+}
+function renderLeanMassPreview(){
+  const el = document.getElementById('leanMassPreview');
+  if(!el) return;
+  const w = document.getElementById('pf_weight')?.value;
+  const bf = document.getElementById('pf_bodyfatpct')?.value;
+  const lean = (bf!=='' && bf!=null) ? computeLeanMass(w, bf) : null;
+  el.textContent = lean!=null ? `Yağsız Kütle: ${lean} kg` : '';
+}
+
 function renderProfileEditCard(p){
   const el = document.getElementById('profileEditCard');
   if(!el) return;
@@ -9422,11 +9562,15 @@ function renderProfileEditCard(p){
           <option value="" ${!p.exercise_frequency?'selected':''}>—</option>
           ${ONBOARD_EXERCISE_FREQ_OPTIONS.map(o=>`<option value="${o.id}" ${p.exercise_frequency===o.id?'selected':''}>${o.label} ${o.sub}</option>`).join('')}
         </select></div>
-      <div class="prof-field"><label>Vücut Yağ Oranı</label>
+      <div class="prof-field"><label>Vücut Yağ Oranı (Aralık)</label>
         <select class="prof-input" id="pf_bodyfat">
           <option value="" ${!p.body_fat_range?'selected':''}>—</option>
           ${ONBOARD_BODY_FAT_OPTIONS.map(v=>`<option value="${v}" ${p.body_fat_range===v?'selected':''}>${v==='bilmiyorum'?'Bilmiyorum':'%'+v}</option>`).join('')}
         </select></div>
+    </div>
+    <div class="prof-field"><label>Vücut Yağ Oranı (%)</label>
+      <input class="prof-input" id="pf_bodyfatpct" type="number" min="0" max="50" step="0.1" placeholder="ör. 18.5" value="${p.body_fat_pct??''}" oninput="renderLeanMassPreview()">
+      <div id="leanMassPreview" style="font-size:11px;color:var(--muted);margin-top:4px"></div>
     </div>
     <div class="prof-row">
       <div class="prof-field"><label>Kilo Trendi</label>
@@ -9447,6 +9591,7 @@ function renderProfileEditCard(p){
       </select>
     </div>
   </div>`;
+  renderLeanMassPreview();
 }
 
 function updateTrainingDays(val){
@@ -9844,6 +9989,8 @@ async function saveProfileAll(){
   p.weight_trend = document.getElementById('pf_wtrend')?.value || p.weight_trend || null;
   p.weight_history = document.getElementById('pf_whist')?.value || p.weight_history || null;
   p.athletic_level = document.getElementById('pf_athletic')?.value || p.athletic_level || null;
+  const bfPctRaw = document.getElementById('pf_bodyfatpct')?.value;
+  p.body_fat_pct = (bfPctRaw===''||bfPctRaw==null) ? null : Math.min(50, Math.max(0, parseFloat(bfPctRaw)||0));
   // Save all to Supabase
   // trainingDays profiles tablosunda kolon olarak yok (sadece sihirbaz/program
   // onerisi sirasinda bellekte kullanilan gecici bir alan) - DB'ye yazmaya
@@ -9866,6 +10013,7 @@ async function saveProfileAll(){
     weight_trend: p.weight_trend,
     weight_history: p.weight_history,
     athletic_level: p.athletic_level,
+    body_fat_pct: p.body_fat_pct,
   });
   if(profErr) console.error('Profile save error:', profErr);
 
