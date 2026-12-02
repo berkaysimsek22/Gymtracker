@@ -96,6 +96,8 @@ new Function('exports', parts + '\n' + `
   exports.setEffectiveVolumeSettings = setEffectiveVolumeSettings;
   exports.effectiveVolumeTier = effectiveVolumeTier;
   exports.POPULAR_SPLITS = POPULAR_SPLITS;
+  exports.EXERCISE_DB = EXERCISE_DB;
+  exports.EXDB_TAG_TO_GROUP = EXDB_TAG_TO_GROUP;
 `)(sandbox);
 
 const {
@@ -103,6 +105,7 @@ const {
   addEffectiveSets, computeEffectiveMuscleVolume, programWeeklyEntries,
   computePlannedEffectiveMuscleVolume, getEffectiveVolumeSettings,
   setEffectiveVolumeSettings, effectiveVolumeTier, POPULAR_SPLITS,
+  EXERCISE_DB, EXDB_TAG_TO_GROUP,
 } = sandbox;
 
 let passed = 0, failed = 0;
@@ -316,6 +319,43 @@ test('DÜZELTME: ekran görüntüsündeki tam senaryo - Pectoral artık 30 set/3
   assert.strictEqual(r.pectoral.direct, 30, 'Incline Barbell Press artık sessizce 0 sayılmamalı (8+9+9+4=30)');
   assert.strictEqual(r.pectoral.effective, 30);
   assert.strictEqual(r.pectoral.exercises['Incline Barbell Press'].direct, 4);
+});
+
+console.log('== BUG: bir hareketin ismi EFFECTIVE_MUSCLE_MAP\'teki BAŞKA bir genel anahtar kelimeyi ("squat", "leg press", "reverse pec deck") İÇERDİĞİ için yanlış kasa düşüyordu ==');
+test('"Bulgarian Split Squat" ismi "squat"ı İÇERİYOR ama EXERCISE_DB\'de SADECE glute - artık glute primary, quad secondary', () => {
+  const m = lookupEffectiveMuscleMap('Bulgarian Split Squat');
+  assert.deepStrictEqual(m.primary, ['glute'], 'genel "squat" girdisine (primary:quad) düşmemeli');
+  assert.deepStrictEqual(m.secondary, ['quad']);
+});
+test('"Sumo Squat" aynı sebeple - artık glute primary, quad secondary', () => {
+  const m = lookupEffectiveMuscleMap('Sumo Squat');
+  assert.deepStrictEqual(m.primary, ['glute']);
+  assert.deepStrictEqual(m.secondary, ['quad']);
+});
+test('"Pec Deck" ismi "reverse pec deck" anahtar kelimesinin İÇİNDE geçtiği için rear_delt\'e düşüyordu - artık doğru şekilde pectoral', () => {
+  const m = lookupEffectiveMuscleMap('Pec Deck');
+  assert.deepStrictEqual(m.primary, ['pectoral'], 'Pec Deck saf bir göğüs hareketi, rear_delt olmamalı');
+});
+test('"Leg Press Calf Raise" ismi "leg press"i İÇERİYOR ama bu bir BALDIR hareketi - artık doğru şekilde calves', () => {
+  const m = lookupEffectiveMuscleMap('Leg Press Calf Raise');
+  assert.deepStrictEqual(m.primary, ['calves'], 'genel "leg press" girdisine (primary:quad) düşmemeli');
+});
+test('"Reverse Pec Deck" (gerçek rear delt hareketi) kendi doğru eşlemesini KORUYOR - yukarıdaki düzeltme onu bozmamalı', () => {
+  const m = lookupEffectiveMuscleMap('Reverse Pec Deck');
+  assert.deepStrictEqual(m.primary, ['rear_delt']);
+});
+test('EXERCISE_DB\'deki TÜM hareketler için, EXERCISE_DB\'nin kendi muscle etiketlerinden hiçbiri Etkili Hacim haritasında SIFIR krediyle kalmaz (Barbell Row/Face Pull/Reverse Curl gibi kasıtlı primary/secondary tercihleri hariç)', () => {
+  const KNOWN_INTENTIONAL_EXCEPTIONS = new Set(['Barbell Row', 'Face Pull', 'Reverse Curl']);
+  const problems = [];
+  EXERCISE_DB.forEach(ex => {
+    if (KNOWN_INTENTIONAL_EXCEPTIONS.has(ex.name)) return;
+    const expected = new Set((ex.muscles || []).map(t => EXDB_TAG_TO_GROUP[t]).filter(Boolean));
+    const m = lookupEffectiveMuscleMap(ex.name, ex.muscle);
+    const have = new Set([...(m.primary || []), ...(m.secondary || [])]);
+    const missing = [...expected].filter(g => !have.has(g));
+    if (missing.length) problems.push(`${ex.name}: ${missing.join(',')}`);
+  });
+  assert.deepStrictEqual(problems, []);
 });
 
 console.log(`\n${passed} geçti, ${failed} başarısız.`);

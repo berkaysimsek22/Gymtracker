@@ -7601,6 +7601,29 @@ const EFFECTIVE_MUSCLE_MAP = {
   'seated calf raise':{primary:['calves'],secondary:[]},
   'shrug':{primary:['traps'],secondary:[]},
   'cable crunch':{primary:['abs'],secondary:[]},
+  // AŞAĞIDAKİLER sırf "tam eşleşme önce kontrol edilir" kuralından
+  // yararlanan KORUMA satırları - üstteki genel anahtar kelimeler
+  // (ör. 'squat', 'leg press', 'reverse pec deck') bunların isminin İÇİNDE
+  // geçtiği için, bu satırlar olmasaydı lookupEffectiveMuscleMap'in alt dize
+  // (substring) eşleşmesi bunları YANLIŞ genel girdiye düşürürdü - EXERCISE_DB'
+  // deki kendi (doğru) kas etiketleriyle ÇELİŞEN bir sonuç:
+  //  - "Bulgarian Split Squat" → 'squat' alt dizesini içeriyor → yanlışlıkla
+  //    {primary:quad, secondary:glute}'a düşerdi, oysa EXERCISE_DB'de bu
+  //    hareket GLUTE bölümünde, muscles:['glute_max','glute_med'] (quad
+  //    etiketi HİÇ YOK).
+  //  - "Sumo Squat" → aynı sebep, EXERCISE_DB'de muscles:['glute_med','quad']
+  //    (glute ÖNCE listelenmiş).
+  //  - "Pec Deck" → 'reverse pec deck' alt dizesi İÇİNDE "pec deck" geçtiği
+  //    için (ters yönlü substring: anahtar kelime isim içinde değil, İSİM
+  //    anahtar kelimenin İÇİNDE) yanlışlıkla rear_delt'e düşüyordu - oysa Pec
+  //    Deck saf bir GÖĞÜS (chest) izolasyon hareketi.
+  //  - "Leg Press Calf Raise" → 'leg press' alt dizesini içeriyor → yanlışlıkla
+  //    {primary:quad, secondary:glute}'a düşerdi, oysa bu bir BALDIR (calves)
+  //    hareketi (leg press makinesi sadece ekipman, hedef kas calves).
+  'bulgarian split squat':{primary:['glute'],secondary:['quad']},
+  'sumo squat':{primary:['glute'],secondary:['quad']},
+  'pec deck':{primary:['pectoral'],secondary:[]},
+  'leg press calf raise':{primary:['calves'],secondary:[]},
 };
 // Tam eslesme yoksa alt dize (substring) eslesmesine, o da yoksa mevcut
 // classifyExerciseName'e (tek grup, hepsi direct sayilir) duser - boylece
