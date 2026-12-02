@@ -11058,9 +11058,18 @@ updateThemeToggleBtn();
 // kaydırılabilir katmanlarda yanlışlıkla tetiklenmesin diye.
 let _ptrStartY = null, _ptrPulling = false, _ptrTriggered = false;
 const PTR_THRESHOLD = 70, PTR_MAX = 110, PTR_BAR_H = 52;
-function refreshCurrentScreen(){
+// sessionCache ("günü tamamla" kayıtları) sadece login'de ve admin başka
+// bir kullanıcıya geçerken (switchViewUser) yükleniyor - BAŞKA bir cihazdan
+// (ör. admin bir sporcunun profilini açık tutarken, o sporcu kendi
+// telefonunda günü tamamlayınca) gelen değişiklikler otomatik yansımıyordu.
+// Pull-to-refresh artık bu bayatlamış veriyi de tazeliyor, sadece ekranı
+// yeniden çizmiyor - böylece "X günü tamamladı ama bende görünmüyor" durumu
+// aşağı çekince düzelir.
+async function refreshCurrentScreen(){
   const active = document.querySelector('.screen.active');
-  if(!active) return Promise.resolve();
+  if(!active) return;
+  const uid = activeProfile()?.id;
+  if(uid) await loadSessionLogs(uid);
   if(active.id==='screen-dashboard') return renderDashboard();
   if(active.id==='screen-workout') return renderAll();
   if(active.id==='screen-stats') return renderStats();
@@ -11069,9 +11078,8 @@ function refreshCurrentScreen(){
   if(active.id==='screen-workouts'){
     const subs = Array.from(document.querySelectorAll('#woSubtabs .wo-subtab'));
     const idx = subs.findIndex(b=>b.classList.contains('active'));
-    return Promise.resolve(renderWoTab(idx===1?'challenge':idx===2?'exercises':'split'));
+    return renderWoTab(idx===1?'challenge':idx===2?'exercises':'split');
   }
-  return Promise.resolve();
 }
 function initPullToRefresh(){
   const banner = document.createElement('div');

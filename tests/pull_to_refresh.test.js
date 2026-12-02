@@ -1,9 +1,17 @@
 // Birim testi: PWA "standalone" modda native pull-to-refresh gelmediği için
 // eklenen özel jestin EKRAN YÖNLENDİRME mantığı (refreshCurrentScreen) -
-// hangi ekran aktifse o ekranın kendi render fonksiyonunu çağırmalı.
+// hangi ekran aktifse o ekranın kendi render fonksiyonunu çağırmalı, VE
+// yeniden çizmeden önce sessionCache'i (loadSessionLogs ile) tazelemeli.
+//
+// İkinci kısım, gerçek bir bug raporuna karşılık geliyor: admin başka bir
+// kullanıcının (ör. "Ece") profilini açık tutarken, o kullanıcı kendi
+// cihazında günü tamamlayınca admin tarafında YANSIMIYORDU - çünkü
+// sessionCache sadece switchViewUser'da bir kere yükleniyor, sonrasında
+// hiçbir render fonksiyonu onu yeniden sunucudan çekmiyordu. Artık
+// pull-to-refresh bu bayatlamış veriyi de tazeliyor.
+//
 // Dokunma jestinin kendisi (initPullToRefresh) document-seviyesinde touch
-// event'leri dinlediği için burada test edilmiyor - sadece "hangi ekran
-// aktifken hangi fonksiyon çağrılır" mantığı saf bir şekilde doğrulanıyor.
+// event'leri dinlediği için burada test edilmiyor.
 //
 // Çalıştırmak için: node tests/pull_to_refresh.test.js
 
@@ -40,12 +48,12 @@ function extractFunction(name) {
 }
 
 let passed = 0, failed = 0;
-function test(name, fn) {
-  try { fn(); passed++; console.log('  ok -', name); }
+async function test(name, fn) {
+  try { await fn(); passed++; console.log('  ok -', name); }
   catch (e) { failed++; console.error('  FAIL -', name, '\n    ', e.message); }
 }
 
-function makeHarness(activeScreenId, activeSubtabIdx) {
+function makeHarness(activeScreenId, { activeSubtabIdx, uid = 'u1' } = {}) {
   const calls = [];
   const fakeEl = (id) => ({ id, classList: { contains: (c) => c === 'active' } });
   const subtabs = [0, 1, 2].map(i => ({ classList: { contains: (c) => c === 'active' && i === activeSubtabIdx } }));
@@ -57,11 +65,13 @@ function makeHarness(activeScreenId, activeSubtabIdx) {
     querySelectorAll: (sel) => (sel === '#woSubtabs .wo-subtab' ? subtabs : []),
   };
   const factory = new Function(
-    'document', 'renderDashboard', 'renderAll', 'renderStats', 'renderNutrition', 'renderProfileScreen', 'renderWoTab',
+    'document', 'activeProfile', 'loadSessionLogs', 'renderDashboard', 'renderAll', 'renderStats', 'renderNutrition', 'renderProfileScreen', 'renderWoTab',
     extractFunction('refreshCurrentScreen') + '\nreturn refreshCurrentScreen;'
   );
   const refreshCurrentScreen = factory(
     doc,
+    () => (uid ? { id: uid } : null),
+    async (id) => { calls.push('loadSessionLogs:' + id); },
     () => calls.push('dashboard'),
     () => calls.push('workout'),
     () => calls.push('stats'),
@@ -72,52 +82,59 @@ function makeHarness(activeScreenId, activeSubtabIdx) {
   return { refreshCurrentScreen, calls };
 }
 
-console.log('== refreshCurrentScreen - aktif ekrana göre doğru render fonksiyonunu çağırır ==');
-test('screen-dashboard aktifken renderDashboard çağrılır', () => {
-  const h = makeHarness('screen-dashboard');
-  h.refreshCurrentScreen();
-  assert.deepStrictEqual(h.calls, ['dashboard']);
-});
-test('screen-workout (Antrenman) aktifken renderAll çağrılır', () => {
-  const h = makeHarness('screen-workout');
-  h.refreshCurrentScreen();
-  assert.deepStrictEqual(h.calls, ['workout']);
-});
-test('screen-stats aktifken renderStats çağrılır', () => {
-  const h = makeHarness('screen-stats');
-  h.refreshCurrentScreen();
-  assert.deepStrictEqual(h.calls, ['stats']);
-});
-test('screen-nutrition aktifken renderNutrition çağrılır', () => {
-  const h = makeHarness('screen-nutrition');
-  h.refreshCurrentScreen();
-  assert.deepStrictEqual(h.calls, ['nutrition']);
-});
-test('screen-profile aktifken renderProfileScreen çağrılır', () => {
-  const h = makeHarness('screen-profile');
-  h.refreshCurrentScreen();
-  assert.deepStrictEqual(h.calls, ['profile']);
-});
-test('screen-workouts aktifken, aktif alt sekmeye göre doğru tab ile renderWoTab çağrılır (split)', () => {
-  const h = makeHarness('screen-workouts', 0);
-  h.refreshCurrentScreen();
-  assert.deepStrictEqual(h.calls, ['workouts:split']);
-});
-test('screen-workouts aktifken, challenge alt sekmesi seçiliyse onunla çağrılır', () => {
-  const h = makeHarness('screen-workouts', 1);
-  h.refreshCurrentScreen();
-  assert.deepStrictEqual(h.calls, ['workouts:challenge']);
-});
-test('screen-workouts aktifken, egzersizler alt sekmesi seçiliyse onunla çağrılır', () => {
-  const h = makeHarness('screen-workouts', 2);
-  h.refreshCurrentScreen();
-  assert.deepStrictEqual(h.calls, ['workouts:exercises']);
-});
-test('hiçbir .screen.active yoksa hata fırlatmaz, hiçbir şey çağırmaz', () => {
-  const h = makeHarness(null);
-  assert.doesNotThrow(() => h.refreshCurrentScreen());
-  assert.deepStrictEqual(h.calls, []);
-});
+(async () => {
+  console.log('== refreshCurrentScreen - aktif ekrana göre doğru render fonksiyonunu çağırır ==');
+  await test('screen-dashboard aktifken loadSessionLogs + renderDashboard çağrılır (bu sırayla)', async () => {
+    const h = makeHarness('screen-dashboard');
+    await h.refreshCurrentScreen();
+    assert.deepStrictEqual(h.calls, ['loadSessionLogs:u1', 'dashboard']);
+  });
+  await test('screen-workout (Antrenman) aktifken loadSessionLogs + renderAll çağrılır', async () => {
+    const h = makeHarness('screen-workout');
+    await h.refreshCurrentScreen();
+    assert.deepStrictEqual(h.calls, ['loadSessionLogs:u1', 'workout']);
+  });
+  await test('screen-stats aktifken loadSessionLogs + renderStats çağrılır', async () => {
+    const h = makeHarness('screen-stats');
+    await h.refreshCurrentScreen();
+    assert.deepStrictEqual(h.calls, ['loadSessionLogs:u1', 'stats']);
+  });
+  await test('screen-nutrition aktifken renderNutrition çağrılır', async () => {
+    const h = makeHarness('screen-nutrition');
+    await h.refreshCurrentScreen();
+    assert.deepStrictEqual(h.calls, ['loadSessionLogs:u1', 'nutrition']);
+  });
+  await test('screen-profile aktifken renderProfileScreen çağrılır', async () => {
+    const h = makeHarness('screen-profile');
+    await h.refreshCurrentScreen();
+    assert.deepStrictEqual(h.calls, ['loadSessionLogs:u1', 'profile']);
+  });
+  await test('screen-workouts aktifken, aktif alt sekmeye göre doğru tab ile renderWoTab çağrılır (split)', async () => {
+    const h = makeHarness('screen-workouts', { activeSubtabIdx: 0 });
+    await h.refreshCurrentScreen();
+    assert.deepStrictEqual(h.calls, ['loadSessionLogs:u1', 'workouts:split']);
+  });
+  await test('screen-workouts aktifken, challenge alt sekmesi seçiliyse onunla çağrılır', async () => {
+    const h = makeHarness('screen-workouts', { activeSubtabIdx: 1 });
+    await h.refreshCurrentScreen();
+    assert.deepStrictEqual(h.calls, ['loadSessionLogs:u1', 'workouts:challenge']);
+  });
+  await test('screen-workouts aktifken, egzersizler alt sekmesi seçiliyse onunla çağrılır', async () => {
+    const h = makeHarness('screen-workouts', { activeSubtabIdx: 2 });
+    await h.refreshCurrentScreen();
+    assert.deepStrictEqual(h.calls, ['loadSessionLogs:u1', 'workouts:exercises']);
+  });
+  await test('hiçbir .screen.active yoksa hata fırlatmaz, hiçbir şey çağırmaz (sessionCache bile tazelenmez)', async () => {
+    const h = makeHarness(null);
+    await assert.doesNotReject(() => h.refreshCurrentScreen());
+    assert.deepStrictEqual(h.calls, []);
+  });
+  await test('uid yoksa (profil seçili değil) loadSessionLogs çağrılmaz, hata fırlatmaz', async () => {
+    const h = makeHarness('screen-dashboard', { uid: null });
+    await assert.doesNotReject(() => h.refreshCurrentScreen());
+    assert.deepStrictEqual(h.calls, ['dashboard']);
+  });
 
-console.log(`\n${passed} geçti, ${failed} başarısız.`);
-if (failed > 0) process.exit(1);
+  console.log(`\n${passed} geçti, ${failed} başarısız.`);
+  if (failed > 0) process.exit(1);
+})();
