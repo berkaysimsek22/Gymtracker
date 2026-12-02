@@ -3900,6 +3900,7 @@ function buildExCard(ex, di, ei, prevSets) {
     </div>
     <button onclick="event.stopPropagation();showExerciseDetailModal(${di},${ei})" title="Hareket detayı (GIF, geçmiş, grafik, rekorlar)" style="background:none;border:1px solid var(--border);border-radius:6px;color:var(--muted);padding:5px 6px;cursor:pointer;flex-shrink:0;line-height:0;display:flex;align-items:center;font-size:12px">ℹ️</button>
     <button onclick="event.stopPropagation();copyExerciseInfo(${di},${ei},this)" title="Hareket adını kopyala" style="background:none;border:1px solid var(--border);border-radius:6px;color:var(--muted);padding:5px 6px;cursor:pointer;flex-shrink:0;line-height:0;display:flex;align-items:center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>
+    ${canEdit()?`<button onclick="event.stopPropagation();delEx(${di},${ei})" title="Egzersizi sil" style="background:none;border:1px solid var(--border);border-radius:6px;color:#ff5c38;padding:5px 6px;cursor:pointer;flex-shrink:0;line-height:0;display:flex;align-items:center">🗑</button>`:''}
     <div class="expand-arr">⌄</div>
   </div>
   <div class="set-area">
