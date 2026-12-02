@@ -670,6 +670,7 @@ button:active{transform:scale(.97)}
   <div class="person-bar" id="personBar" style="display:none"></div>
 
   <div class="screen active" id="screen-dashboard">
+    <div id="dashCheckinBanner"></div>
     <div class="bq-board" style="margin:10px 12px 0">
 
         <div style="display:flex;align-items:center;justify-content:space-between;padding:0 2px">
@@ -785,6 +786,7 @@ button:active{transform:scale(.97)}
     <div id="profMenuList" class="bq-frame-sm"></div>
 
     <div id="weightLogCard" class="bq-frame-sm"></div>
+    <div id="checkinCard" class="bq-frame-sm"></div>
     <div id="nutritionProgramCard" class="bq-frame-sm"></div>
     <div id="adminReportCard" class="bq-frame-sm"></div>
     <div id="autoProgCard" class="bq-frame-sm"></div>
@@ -1941,6 +1943,7 @@ async function renderDashboard(){
   renderDashMonthBadge();
   renderDashLastWorkout();
   renderDashRestSuggestion();
+  renderCheckinBanner();
   await Promise.all([
     renderDashTodayCard(),
     renderDashCalCard(),
@@ -9315,6 +9318,434 @@ async function addWeightLog(uid){
   }
 }
 
+// ── HAFTALIK CHECK-IN ──
+// Supabase tablosu (Supabase SQL Editor'de scripts/weekly-checkins-table.sql
+// çalıştırılmalı): weekly_checkins (id, user_id, week_start, data jsonb,
+// note, created_at). Bu sandbox kullanıcının gerçek Supabase projesine
+// erişemediği için tablo henüz yoksa/herhangi bir hata olursa localStorage
+// 'weeklyCheckins' dizisine düşülür - diğer tüm Supabase çağrıları gibi
+// try/catch korumalı.
+//
+// Gün adları CUSTOM_SPLIT_WEEK_DAYS ile AYNI Türkçe isimleri kullanıyor
+// ('Pazartesi'..'Pazar') - uygulamanın geri kalanı (day.day, split günleri
+// vb.) zaten bu isimleri kullanıyor, ayrı bir İngilizce gün şeması
+// (ör. 'Sunday') eklemek gereksiz bir tutarsızlık yaratırdı.
+function loadCheckinSettings(){
+  try{
+    const raw = localStorage.getItem('checkinSettings');
+    const s = raw ? JSON.parse(raw) : {};
+    return {day: CUSTOM_SPLIT_WEEK_DAYS.includes(s.day) ? s.day : 'Pazar', notify: !!s.notify};
+  }catch(e){ console.error('loadCheckinSettings error:', e); return {day:'Pazar', notify:false}; }
+}
+function saveCheckinSettingsField(field, value){
+  const s = loadCheckinSettings();
+  s[field] = value;
+  try{ localStorage.setItem('checkinSettings', JSON.stringify(s)); }catch(e){ console.error('checkinSettings kaydedilemedi:', e); }
+  return s;
+}
+function setCheckinDay(day){ saveCheckinSettingsField('day', day); }
+// Bildirim izni SADECE kullanıcı bu toggle'a kendi tıklayınca istenir -
+// renderCheckinBanner/isCheckinDueToday gibi otomatik yollarda ASLA izin
+// penceresi tetiklenmez (beklenmedik anda izin istemek kötü bir PWA
+// pratiği). Notification API yoksa (ör. bazı tarayıcılar) sessizce false'a döner.
+async function toggleCheckinNotify(checked){
+  let granted = false;
+  if(checked && 'Notification' in window){
+    try{ granted = (await Notification.requestPermission()) === 'granted'; }
+    catch(e){ console.error('Notification.requestPermission error:', e); }
+  }
+  saveCheckinSettingsField('notify', granted);
+  renderCheckinCard(activeProfile());
+}
+
+// Pazartesi baslangicli hafta siniri - ptReportWeekBounds (PT Rapor paneli)
+// ile AYNI mantik, offset=0 bu hafta / -1 gecen hafta.
+function checkinWeekBounds(offset){
+  const now = new Date();
+  const monday = new Date(now);
+  monday.setDate(now.getDate() - (now.getDay()===0?6:now.getDay()-1) + (offset||0)*7);
+  monday.setHours(0,0,0,0);
+  const nextMonday = new Date(monday);
+  nextMonday.setDate(monday.getDate()+7);
+  return {monday, nextMonday};
+}
+function checkinWeekDayStrs(monday){
+  return Array.from({length:7},(_,i)=>{ const d=new Date(monday); d.setDate(monday.getDate()+i); return localDateStr(d); });
+}
+
+// Bugün kullanıcının seçtiği check-in gününe denk geliyor mu VE bu haftanın
+// check-in'i henüz yapılmamış mı (lastCheckin bu haftanın Pazartesi'sinden önceyse).
+function isCheckinDueToday(){
+  const settings = loadCheckinSettings();
+  const jsDay = new Date().getDay();
+  const todayName = CUSTOM_SPLIT_WEEK_DAYS[jsDay===0?6:jsDay-1];
+  if(todayName !== settings.day) return false;
+  const {monday} = checkinWeekBounds(0);
+  let last = null;
+  try{ last = localStorage.getItem('lastCheckin'); }catch(e){}
+  if(!last) return true;
+  const lastDate = new Date(last);
+  return isNaN(lastDate.getTime()) || lastDate < monday;
+}
+function dismissCheckinBanner(){
+  try{ localStorage.setItem('checkinBannerDismissed', todayStr()); }catch(e){ console.error('checkinBannerDismissed kaydedilemedi:', e); }
+  const el = document.getElementById('dashCheckinBanner');
+  if(el) el.innerHTML='';
+}
+function renderCheckinBanner(){
+  const el = document.getElementById('dashCheckinBanner');
+  if(!el) return;
+  if(!isCheckinDueToday()){ el.innerHTML=''; return; }
+  let dismissed = null;
+  try{ dismissed = localStorage.getItem('checkinBannerDismissed'); }catch(e){}
+  if(dismissed === todayStr()){ el.innerHTML=''; return; }
+  el.innerHTML = `<div style="background:rgba(232,93,4,.12);border:1px solid rgba(232,93,4,.3);border-radius:12px;padding:12px 14px;margin:10px 12px 0;display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer" onclick="openCheckinModal()">
+    <span style="font-size:12px;color:var(--text);font-weight:600">📊 Haftalık özet hazır! Check-in yap →</span>
+    <button onclick="event.stopPropagation();dismissCheckinBanner()" style="background:none;border:none;color:var(--text-muted);font-size:16px;cursor:pointer;line-height:1;flex-shrink:0">✕</button>
+  </div>`;
+  const settings = loadCheckinSettings();
+  if(settings.notify && 'Notification' in window && Notification.permission==='granted' && 'serviceWorker' in navigator){
+    navigator.serviceWorker.ready.then(sw=>sw.showNotification('Haftalık Check-in', {body:'Bu haftanı değerlendir!', icon:'icon-192.png'})).catch(e=>console.error('showNotification error:', e));
+  }
+}
+
+// ── Haftalık veri toplama ──
+// ptReportWeekBounds (PT Rapor paneli, admin/tüm üyeler) ile AYNI sorgu
+// şeklini (session_logs + nutrition_logs) tek kullanıcı için kullanır, buna
+// ek olarak kilo/hedef-tahmini (dashboard'daki Kilo Trendi ile AYNI
+// computeWeightTrend/effectiveGoalProjectionInput/idealDailyKgRateFromProgram/
+// computeTrendAccuracyPct mekanizması) de ekler.
+async function computeWeeklyCheckinData(offset){
+  const p = activeProfile();
+  const uid = p?.id;
+  const {monday, nextMonday} = checkinWeekBounds(offset||0);
+  const dayStrs = checkinWeekDayStrs(monday);
+  const prog = (uid ? programForDate(monday) : []) || [];
+  const targetDays = prog.filter(d=>d.type!=='rest').length;
+
+  let sessions = [], nutRows = [], weightRows = [];
+  if(uid){
+    try{
+      const prevWeekStrs = checkinWeekDayStrs(new Date(monday.getTime()-7*86400000));
+      const [sRes, nRes, wRes] = await Promise.all([
+        sb.from('session_logs').select('day_name,sets_done,volume,logged_at').eq('user_id',uid).gte('logged_at', monday.toISOString()).lt('logged_at', nextMonday.toISOString()),
+        sb.from('nutrition_logs').select('date,data').eq('user_id',uid).in('date', prevWeekStrs.concat(dayStrs)),
+        sb.from('weight_logs').select('weight,date').eq('user_id',uid).order('date',{ascending:false}).limit(30),
+      ]);
+      sessions = sRes.data||[]; nutRows = nRes.data||[]; weightRows = wRes.data||[];
+    }catch(e){ console.error('computeWeeklyCheckinData sorgu hatası:', e); }
+  }
+
+  // ANTRENMAN - hangi kas bölgeleri (dashMuscleRegion, "Bugünün Antrenmanı"
+  // kartındaki AYNI kaba bölgeleme) tamamlanan günlerde çalışıldı/hedeflenen
+  // günlerde hiç çalışılmadı.
+  const daysDone = sessions.length;
+  const byName = {};
+  prog.forEach(d=>{ byName[d.name] = d; });
+  const trainedRegions = new Set();
+  sessions.forEach(s=>{
+    const day = byName[s.day_name];
+    (day?.exercises||[]).forEach(ex=>trainedRegions.add(dashMuscleRegion(ex.muscle)));
+  });
+  const targetRegions = new Set();
+  prog.filter(d=>d.type!=='rest').forEach(d=>(d.exercises||[]).forEach(ex=>targetRegions.add(dashMuscleRegion(ex.muscle))));
+  const musclesTrained = [...trainedRegions];
+  const musclesMissed = [...targetRegions].filter(r=>!trainedRegions.has(r));
+  const totalSets = sessions.reduce((s,r)=>s+(r.sets_done||0),0);
+  const totalVolume = Math.round(sessions.reduce((s,r)=>s+(r.volume||0),0));
+  const deficit = targetDays - daysDone;
+  const workoutColor = deficit<=0 ? 'green' : deficit===1 ? 'yellow' : 'red';
+  const workoutVerdict = daysDone===0 ? 'Hiç antrenman yok ⚠️' : deficit<=0 ? 'Harika hafta! 💪' : 'Eksik kaldı, bu hafta tamamla 🎯';
+
+  // BESLENME
+  const thisWeekRows = nutRows.filter(r=>dayStrs.includes(r.date));
+  const dayTotals = thisWeekRows.map(row=>{
+    let kcal=0, protein=0;
+    (row.data?.meals||[]).forEach(m=>(m.foods||[]).forEach(f=>{kcal+=parseFloat(f.kcal||0); protein+=parseFloat(f.protein||0);}));
+    return {date:row.date, kcal, protein};
+  }).filter(d=>d.kcal>0);
+  const loggedDays = dayTotals.length;
+  const avgKcal = loggedDays ? Math.round(dayTotals.reduce((s,d)=>s+d.kcal,0)/loggedDays) : 0;
+  const avgProtein = loggedDays ? Math.round(dayTotals.reduce((s,d)=>s+d.protein,0)/loggedDays) : 0;
+  const todayTargets = uid ? (await loadNutrition(uid, todayStr())).targets : null;
+  const targetKcal = todayTargets?.kcal || 2000, targetProtein = todayTargets?.protein || 150;
+  const withinTarget = dayStrs.filter(ds=>{
+    const d = dayTotals.find(x=>x.date===ds);
+    return d ? Math.abs(d.kcal-targetKcal) <= 200 : false;
+  }).length;
+  const adherencePct = Math.round(withinTarget/7*100);
+  let bestDay = null, worstDay = null;
+  dayTotals.forEach(d=>{
+    const proteinPct = targetProtein ? Math.round(d.protein/targetProtein*100) : 0;
+    if(!bestDay || proteinPct>bestDay.proteinPct) bestDay = {date:d.date, proteinPct};
+    const diff = Math.round(Math.abs(d.kcal-targetKcal));
+    if(!worstDay || diff>worstDay.diff) worstDay = {date:d.date, diff};
+  });
+  // Streak: en son girilen tarihten geriye doğru, gün atlamadan (kcal>0)
+  // kesintisiz gün sayısı - haftayla sınırlı değil, iki haftalık (prevWeekStrs
+  // dahil) veriden hesaplanır.
+  let streak = 0, cursor = todayStr();
+  for(const row of [...nutRows].sort((a,b)=>b.date.localeCompare(a.date))){
+    if(row.date!==cursor) break;
+    let k=0; (row.data?.meals||[]).forEach(m=>(m.foods||[]).forEach(f=>k+=parseFloat(f.kcal||0)));
+    if(k<=0) break;
+    streak++;
+    const prevDate = new Date(cursor+'T00:00:00'); prevDate.setDate(prevDate.getDate()-1);
+    cursor = localDateStr(prevDate);
+  }
+
+  // VÜCUT
+  const weekWeightLogs = weightRows.filter(w=>w.date>=dayStrs[0] && w.date<=dayStrs[6]);
+  const prevWeekStart = localDateStr(new Date(monday.getTime()-7*86400000));
+  const lastWeekLogs = weightRows.filter(w=>w.date<dayStrs[0] && w.date>=prevWeekStart);
+  const latestThisWeek = weekWeightLogs[0]?.weight!=null ? parseFloat(weekWeightLogs[0].weight) : null;
+  const latestLastWeek = lastWeekLogs[0]?.weight!=null ? parseFloat(lastWeekLogs[0].weight) : null;
+  const weightChange = (latestThisWeek!=null && latestLastWeek!=null) ? Math.round((latestThisWeek-latestLastWeek)*10)/10 : null;
+  const trend = computeWeightTrend([...weightRows].reverse().map(w=>({date:w.date,weight:w.weight})));
+  const goalInput = p ? effectiveGoalProjectionInput(p) : null;
+  let goalVerdict = null, kgLeft = null;
+  if(goalInput && goalInput.targetWeight!=null){
+    const current = latestThisWeek!=null ? latestThisWeek : parseFloat(p.weight||0);
+    kgLeft = Math.round((goalInput.targetWeight-current)*10)/10;
+    if(trend && goalInput.direction!=='maintain'){
+      const idealRate = idealDailyKgRateFromProgram(goalInput);
+      const acc = computeTrendAccuracyPct(trend.slopePerDay, idealRate);
+      if(acc!=null){
+        if(acc>=85) goalVerdict = 'Hedefte 🎯';
+        else {
+          const faster = goalInput.direction==='cut' ? trend.slopePerDay < idealRate : trend.slopePerDay > idealRate;
+          goalVerdict = faster ? 'Önde ⚡' : 'Geride 🐢';
+        }
+      }
+    }
+  }
+
+  const lastDayOfWeek = new Date(nextMonday.getTime()-86400000);
+  return {
+    weekStart: dayStrs[0], weekLabel: `${fmtShortDate(monday)} – ${fmtShortDate(lastDayOfWeek)}`,
+    workout: {days:daysDone, targetDays, completionPct: targetDays?Math.round(daysDone/targetDays*100):0, musclesTrained, musclesMissed, totalSets, totalVolume, color:workoutColor, verdict:workoutVerdict},
+    nutrition: {loggedDays, avgKcal, targetKcal, avgProtein, targetProtein, adherencePct, bestDay, worstDay, streak},
+    weight: {entries:weekWeightLogs.length, change:weightChange, current:latestThisWeek, kgLeft, goalVerdict},
+  };
+}
+
+// ── Modal UI ──
+// SVG ilerleme halkası: r=40 -> çevre ~251 (2*π*40), stroke-dashoffset =
+// çevre*(1-yüzde/100) ile doldurma oranı ayarlanır.
+function checkinRingSvg(pct, color){
+  const r = 40, circumference = 251;
+  const clamped = Math.max(0, Math.min(100, pct));
+  const offset = Math.round(circumference*(1-clamped/100));
+  const colorHex = color==='green'?'#34d399':color==='yellow'?'#f7c948':'#ff5c38';
+  return `<svg width="100" height="100" viewBox="0 0 100 100" style="transform:rotate(-90deg)">
+    <circle cx="50" cy="50" r="${r}" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="8"/>
+    <circle cx="50" cy="50" r="${r}" fill="none" stroke="${colorHex}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${circumference}" stroke-dashoffset="${offset}" style="transition:stroke-dashoffset .6s ease"/>
+  </svg>`;
+}
+let _checkinData = null;
+async function openCheckinModal(){
+  document.getElementById('checkinModal')?.remove();
+  _checkinData = await computeWeeklyCheckinData(0);
+  const modal = document.createElement('div');
+  modal.id = 'checkinModal';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.88);z-index:9999;display:flex;align-items:flex-end;justify-content:center';
+  modal.onclick = (e)=>{ if(e.target===modal) closeCheckinModal(); };
+  modal.innerHTML = renderCheckinModalHtml(_checkinData);
+  document.body.appendChild(modal);
+}
+function closeCheckinModal(){ document.getElementById('checkinModal')?.remove(); }
+function renderCheckinModalHtml(d){
+  const w = d.workout, n = d.nutrition, wt = d.weight;
+  const workoutColorHex = w.color==='green'?'#34d399':w.color==='yellow'?'#f7c948':'#ff5c38';
+  const muscleChips = (list, color) => list.length ? list.map(m=>`<span style="font-size:10px;padding:4px 10px;border-radius:999px;background:${color}22;color:${color};border:1px solid ${color}44">${m}</span>`).join('') : '<span style="font-size:11px;color:var(--text-muted)">—</span>';
+  const kcalPct = n.targetKcal ? Math.min(100, Math.round(n.avgKcal/n.targetKcal*100)) : 0;
+  const adherenceColor = n.adherencePct>=80?'#34d399':n.adherencePct>=50?'#f7c948':'#ff5c38';
+  const weightArrow = wt.change==null ? '' : wt.change>0 ? '🔺' : wt.change<0 ? '🔻' : '➡️';
+  const weightTxt = wt.change==null ? 'Bu hafta ölçüm yok' : `${wt.change>0?'+':''}${wt.change} kg`;
+  return `<div style="background:var(--surface);width:100%;max-width:480px;max-height:92vh;border-radius:20px 20px 0 0;overflow-y:auto;padding:20px 16px 90px;position:relative">
+    <button onclick="closeCheckinModal()" style="position:absolute;top:14px;right:14px;background:none;border:none;color:var(--text-muted);font-size:22px;cursor:pointer">✕</button>
+    <h2 style="font-family:'Inter',sans-serif;font-weight:700;font-size:22px;margin-bottom:2px">Haftalık Özet 📊</h2>
+    <div style="font-size:12px;color:var(--text-muted);margin-bottom:18px">${d.weekLabel}</div>
+
+    <div style="background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:12px">
+      <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:12px">🏋️ Antrenman</h3>
+      <div style="display:flex;align-items:center;gap:16px">
+        <div style="position:relative;width:100px;height:100px;flex-shrink:0">
+          ${checkinRingSvg(w.completionPct, w.color)}
+          <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column">
+            <div style="font-size:20px;font-weight:700;color:${workoutColorHex}">${w.days}/${w.targetDays}</div>
+            <div style="font-size:9px;color:var(--text-muted)">gün</div>
+          </div>
+        </div>
+        <div style="flex:1;min-width:0">
+          <div style="font-size:12px;color:${workoutColorHex};font-weight:600;margin-bottom:8px">${w.verdict}</div>
+          <div style="font-size:9px;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">Çalışılan</div>
+          <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px">${muscleChips(w.musclesTrained,'#34d399')}</div>
+          ${w.musclesMissed.length?`<div style="font-size:9px;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px">Eksik</div><div style="display:flex;flex-wrap:wrap;gap:5px">${muscleChips(w.musclesMissed,'#ff5c38')}</div>`:''}
+        </div>
+      </div>
+      ${w.totalSets?`<div style="font-size:10px;color:var(--text-muted);margin-top:10px">${w.totalSets} set · ${w.totalVolume} kg toplam hacim</div>`:''}
+    </div>
+
+    <div style="background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:12px">
+      <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:12px">🥗 Beslenme</h3>
+      <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px">
+        <span style="font-size:13px;font-weight:700">${n.avgKcal} / ${n.targetKcal} kcal ort.</span>
+        <span style="font-size:11px;font-weight:700;color:${adherenceColor}">%${n.adherencePct} uyum</span>
+      </div>
+      <div style="height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden;margin-bottom:10px">
+        <div style="height:100%;width:${kcalPct}%;background:${adherenceColor};border-radius:3px"></div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11px;color:var(--text-muted)">
+        <div>💪 Protein: <b style="color:var(--text)">${n.avgProtein}g / ${n.targetProtein}g</b></div>
+        <div>📅 ${n.loggedDays}/7 gün loglandı</div>
+        ${n.streak?`<div>🔥 ${n.streak} gün üst üste takip</div>`:''}
+        ${n.bestDay?`<div>🏆 En iyi: ${fmtShortDate(new Date(n.bestDay.date+'T00:00:00'))} (%${n.bestDay.proteinPct} protein)</div>`:''}
+      </div>
+    </div>
+
+    <div style="background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:12px">
+      <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:10px">⚖️ Vücut</h3>
+      <div style="font-size:18px;font-weight:700;margin-bottom:4px">${weightArrow} ${weightTxt}</div>
+      ${wt.kgLeft!=null?`<div style="font-size:11px;color:var(--text-muted)">Hedefe ${Math.abs(wt.kgLeft)} kg kaldı${wt.goalVerdict?' · '+wt.goalVerdict:''}</div>`:''}
+    </div>
+
+    <div style="background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:16px">
+      <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:8px">📝 Bu haftayı nasıl değerlendirirsin?</h3>
+      <textarea id="checkinNoteInp" rows="3" placeholder="Yorumun, hissettiğin, planın..." style="width:100%;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-size:13px;outline:none;resize:none"></textarea>
+    </div>
+
+    <div style="position:fixed;bottom:0;left:0;right:0;max-width:480px;margin:0 auto;display:flex;gap:8px;padding:12px 16px;background:var(--surface);border-top:1px solid var(--border)">
+      <button class="btn btn-outline" style="flex:1" onclick="shareCheckinSummary()">Paylaş 📤</button>
+      <button class="btn btn-acc" style="flex:1.4" onclick="saveCheckinFromModal()">Kaydet & Kapat</button>
+    </div>
+  </div>`;
+}
+async function shareCheckinSummary(){
+  const d = _checkinData;
+  if(!d) return;
+  const w=d.workout, n=d.nutrition, wt=d.weight;
+  const note = document.getElementById('checkinNoteInp')?.value.trim() || '';
+  const lines = [
+    `🏋️ Haftalık Özet ${d.weekLabel}`,
+    `Antrenman: ${w.days}/${w.targetDays} gün ✅`,
+    `Beslenme: %${n.adherencePct} uyum 🥗`,
+    `Protein: ${n.avgProtein}g ort 💪`,
+  ];
+  if(wt.change!=null) lines.push(`Kilo: ${wt.change>0?'+':''}${wt.change} kg`);
+  if(note) lines.push(note);
+  lines.push('—Gym Tracker ile takip ediyorum');
+  const ok = await copyTextToClipboard(lines.join('\n'));
+  const t=document.createElement('div');
+  t.style.cssText='position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid var(--border-strong);border-radius:12px;padding:12px 20px;z-index:10000;font-size:12px;color:var(--text-muted)';
+  t.textContent = ok ? '📋 Panoya kopyalandı!' : 'Kopyalanamadı, tarayıcı izin vermiyor olabilir.';
+  document.body.appendChild(t);
+  setTimeout(()=>t.remove(),2500);
+}
+// weekly_checkins'e kaydeder - saveWeightLog'daki AYNI "bul/güncelle/ekle"
+// deseni (upsert/onConflict gerçek bir unique constraint'e dayanır, DB'de
+// yoksa hata fırlatır - elle kontrol daha güvenli). Herhangi bir hata
+// (tablo yok, izin yok vb.) OLURSA localStorage 'weeklyCheckins' dizisine
+// düşülür, check-in asla sessizce kaybolmaz.
+async function saveCheckinRecord(userId, weekStart, record, note){
+  try{
+    const {data: existing, error: findErr} = await sb.from('weekly_checkins').select('id').eq('user_id', userId).eq('week_start', weekStart);
+    if(findErr) throw findErr;
+    if(existing && existing.length){
+      const {error} = await sb.from('weekly_checkins').update({data: record, note}).eq('id', existing[existing.length-1].id);
+      if(error) throw error;
+    } else {
+      const {error} = await sb.from('weekly_checkins').insert({user_id: userId, week_start: weekStart, data: record, note});
+      if(error) throw error;
+    }
+  }catch(e){
+    console.error('saveCheckinRecord Supabase hatası, localStorage\'a düşülüyor:', e);
+    saveCheckinToLocalStorage(weekStart, record);
+  }
+}
+function saveCheckinToLocalStorage(weekStart, record){
+  try{
+    const raw = localStorage.getItem('weeklyCheckins');
+    const list = raw ? JSON.parse(raw) : [];
+    const idx = list.findIndex(c=>c.week===weekStart);
+    if(idx>=0) list[idx] = record; else list.push(record);
+    localStorage.setItem('weeklyCheckins', JSON.stringify(list));
+  }catch(e){ console.error('weeklyCheckins localStorage kaydı başarısız:', e); }
+}
+async function saveCheckinFromModal(){
+  const d = _checkinData;
+  const p = activeProfile();
+  if(!d || !p) return;
+  const note = document.getElementById('checkinNoteInp')?.value.trim() || '';
+  const record = {
+    week: d.weekStart, workoutDays: d.workout.days, targetDays: d.workout.targetDays,
+    avgKcal: d.nutrition.avgKcal, targetKcal: d.nutrition.targetKcal,
+    avgProtein: d.nutrition.avgProtein, weightChange: d.weight.change,
+    note, timestamp: new Date().toISOString(),
+  };
+  await saveCheckinRecord(p.id, d.weekStart, record, note);
+  try{ localStorage.setItem('lastCheckin', new Date().toISOString()); }catch(e){ console.error('lastCheckin kaydedilemedi:', e); }
+  closeCheckinModal();
+  dismissCheckinBanner();
+  const t=document.createElement('div');
+  t.style.cssText='position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid rgba(52,211,153,.3);border-radius:12px;padding:12px 20px;z-index:10000;font-size:13px;color:#34d399';
+  t.textContent = 'Check-in kaydedildi! 🎉';
+  document.body.appendChild(t);
+  setTimeout(()=>t.remove(),3000);
+  renderCheckinCard(p);
+}
+
+// ── Profil sekmesi: Check-in kartı (buton + ayarlar + geçmiş) ──
+function checkinAdherenceColor(pct){ return pct>=80?'#34d399':pct>=60?'#f7c948':'#ff5c38'; }
+async function loadCheckinHistory(userId){
+  try{
+    const {data, error} = await sb.from('weekly_checkins').select('week_start,data,note').eq('user_id', userId).order('week_start',{ascending:false}).limit(8);
+    if(error) throw error;
+    if(data) return data.map(r=>({...(r.data||{}), note:r.note, week:r.week_start}));
+  }catch(e){ console.error('loadCheckinHistory Supabase hatası, localStorage\'a bakılıyor:', e); }
+  try{
+    const raw = localStorage.getItem('weeklyCheckins');
+    const list = raw ? JSON.parse(raw) : [];
+    return [...list].sort((a,b)=>(b.week||'').localeCompare(a.week||'')).slice(0,8);
+  }catch(e){ return []; }
+}
+let _checkinHistoryOpen = false;
+function toggleCheckinHistory(){
+  _checkinHistoryOpen = !_checkinHistoryOpen;
+  renderCheckinCard(activeProfile());
+}
+async function renderCheckinCard(p){
+  const el = document.getElementById('checkinCard');
+  if(!el || !p) return;
+  const settings = loadCheckinSettings();
+  const dayOptionsHtml = CUSTOM_SPLIT_WEEK_DAYS.map(d=>`<option value="${d}" ${d===settings.day?'selected':''}>${d.slice(0,3)}</option>`).join('');
+  const history = _checkinHistoryOpen ? await loadCheckinHistory(p.id) : [];
+  const historyHtml = history.length ? history.map(c=>{
+    const workoutPct = c.targetDays ? Math.round((c.workoutDays/c.targetDays)*100) : 0;
+    const nutriPct = (c.avgKcal && c.targetKcal) ? Math.max(0, 100-Math.abs(c.avgKcal-c.targetKcal)/c.targetKcal*100) : 0;
+    return `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-top:1px solid rgba(255,255,255,.06);font-size:11px;gap:6px">
+      <span style="color:var(--text);flex-shrink:0">${fmtShortDate(new Date((c.week||'')+'T00:00:00'))}</span>
+      <span style="color:${checkinAdherenceColor(workoutPct)}">%${workoutPct} antrenman</span>
+      <span style="color:${checkinAdherenceColor(nutriPct)}">%${Math.round(nutriPct)} beslenme</span>
+      <span style="color:var(--text-muted);flex-shrink:0">${c.weightChange!=null?(c.weightChange>0?'+':'')+c.weightChange+' kg':'—'}</span>
+    </div>`;
+  }).join('') : '<div style="font-size:11px;color:var(--muted);text-align:center;padding:10px">Henüz check-in yok</div>';
+
+  el.innerHTML = `<div class="prof-section">
+    <h3>📋 Haftalık Check-in</h3>
+    <button class="btn btn-acc btn-sm" style="width:100%;margin-bottom:10px" onclick="openCheckinModal()">Check-in Yap</button>
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
+      <label style="font-size:11px;color:var(--muted);flex-shrink:0">Check-in Günü</label>
+      <select onchange="setCheckinDay(this.value)" style="flex:1;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:6px 8px;color:var(--text);font-size:12px">${dayOptionsHtml}</select>
+    </div>
+    <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text);margin-bottom:10px;cursor:pointer">
+      <input type="checkbox" ${settings.notify?'checked':''} onchange="toggleCheckinNotify(this.checked)"> Bildirim Al
+    </label>
+    <button class="btn btn-outline btn-sm" style="width:100%" onclick="toggleCheckinHistory()">${_checkinHistoryOpen?'▲':'▼'} Geçmiş Check-in'ler</button>
+    ${_checkinHistoryOpen ? `<div style="margin-top:8px">${historyHtml}</div>` : ''}
+  </div>`;
+}
+
 function renderProfileScreen(){
   const p = activeProfile();
   if(!p) return;
@@ -9323,6 +9754,7 @@ function renderProfileScreen(){
   renderProfGoalProgressCard(p);
   renderProfMenuList(p);
   renderWeightLogCard(p);
+  renderCheckinCard(p);
   renderNutritionProgramCard(p);
   renderAdminReportCard();
   renderAutoProgCard(p);
