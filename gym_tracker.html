@@ -2080,6 +2080,21 @@ async function saveDashNote(v){
   saveNutrition(uid, todayStr());
 }
 
+// renderDashWeightTrend'in SVG kısmı - saf fonksiyon olarak test edilebilsin
+// diye ayrıldı. W/H: eskiden 160x80'di, sadece noktalar ve çizgi vardı. Her
+// noktanın üzerine kg değerini de yazabilmek için topPad (en üstteki değerin
+// etiketi taşmasın diye) ve biraz daha genişlik/yükseklik eklendi.
+function buildWeightSparklineSvgParts(weights){
+  const min = Math.min(...weights), max = Math.max(...weights);
+  const range = max-min || 1;
+  const W = 184, H = 92, pad = 6, topPad = 16;
+  const stepX = weights.length>1 ? (W-pad*2)/(weights.length-1) : 0;
+  const coords = weights.map((w,i)=>[pad+i*stepX, topPad+(H-pad-topPad)*(1-(w-min)/range)]);
+  const pathD = coords.map((c,i)=>(i===0?'M':'L')+c[0].toFixed(1)+','+c[1].toFixed(1)).join(' ');
+  const dots = coords.map(c=>`<circle cx="${c[0].toFixed(1)}" cy="${c[1].toFixed(1)}" r="2.5" fill="var(--acc)"/>`).join('');
+  const kgLabels = coords.map((c,i)=>`<text x="${c[0].toFixed(1)}" y="${(c[1]-7).toFixed(1)}" text-anchor="middle" font-size="8" font-weight="700" fill="var(--text-muted)">${weights[i].toFixed(1)}</text>`).join('');
+  return {W, H, pathD, dots, kgLabels};
+}
 async function renderDashWeightTrend(){
   const el = document.getElementById('dashWeightTrend');
   if(!el) return;
@@ -2090,13 +2105,7 @@ async function renderDashWeightTrend(){
   if(error || !data || data.length<2){ el.innerHTML=''; return; }
   const points = [...data].reverse();
   const weights = points.map(pt=>parseFloat(pt.weight));
-  const min = Math.min(...weights), max = Math.max(...weights);
-  const range = max-min || 1;
-  const W = 160, H = 80, pad = 6;
-  const stepX = (W-pad*2)/(weights.length-1);
-  const coords = weights.map((w,i)=>[pad+i*stepX, pad+(H-pad*2)*(1-(w-min)/range)]);
-  const pathD = coords.map((c,i)=>(i===0?'M':'L')+c[0].toFixed(1)+','+c[1].toFixed(1)).join(' ');
-  const dots = coords.map(c=>`<circle cx="${c[0].toFixed(1)}" cy="${c[1].toFixed(1)}" r="2.5" fill="var(--acc)"/>`).join('');
+  const {W, H, pathD, dots, kgLabels} = buildWeightSparklineSvgParts(weights);
   const start = weights[0], current = weights[weights.length-1];
   const delta = Math.round((current-start)*10)/10;
   const deltaColor = delta>0 ? 'var(--danger)' : delta<0 ? 'var(--success)' : 'var(--text-muted)';
@@ -2119,6 +2128,7 @@ async function renderDashWeightTrend(){
     <svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="flex-shrink:0">
       <path d="${pathD}" fill="none" stroke="var(--acc)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
       ${dots}
+      ${kgLabels}
     </svg>
     <div style="text-align:center;flex:1;min-width:0">
       <div style="font-family:'Inter',sans-serif;font-weight:700;font-size:26px;color:${deltaColor};line-height:1">${deltaTxt}</div>
@@ -3900,6 +3910,7 @@ function buildExCard(ex, di, ei, prevSets) {
     </div>
     <button onclick="event.stopPropagation();showExerciseDetailModal(${di},${ei})" title="Hareket detayı (GIF, geçmiş, grafik, rekorlar)" style="background:none;border:1px solid var(--border);border-radius:6px;color:var(--muted);padding:5px 6px;cursor:pointer;flex-shrink:0;line-height:0;display:flex;align-items:center;font-size:12px">ℹ️</button>
     <button onclick="event.stopPropagation();copyExerciseInfo(${di},${ei},this)" title="Hareket adını kopyala" style="background:none;border:1px solid var(--border);border-radius:6px;color:var(--muted);padding:5px 6px;cursor:pointer;flex-shrink:0;line-height:0;display:flex;align-items:center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>
+    ${canEdit()?`<button onclick="event.stopPropagation();delEx(${di},${ei})" title="Egzersizi sil" style="background:none;border:1px solid var(--border);border-radius:6px;color:#ff5c38;padding:5px 6px;cursor:pointer;flex-shrink:0;line-height:0;display:flex;align-items:center">🗑</button>`:''}
     <div class="expand-arr">⌄</div>
   </div>
   <div class="set-area">
@@ -9207,10 +9218,16 @@ async function renderWeightLogCard(p){
       +'</div>';
   }).join('');
   
+  const today = localDateStr();
   el.innerHTML = '<div class="prof-section">'
     +'<h3>⚖️ Kilo Takibi</h3>'
     +(logs.length ? rows : '<div style="font-size:11px;color:var(--muted);text-align:center;padding:10px">Henüz ölçüm yok</div>')
-    +'<div style="display:flex;gap:8px;margin-top:10px">'
+    // Eklemeyi unuttuğun bir günün kaydını GERİYE DÖNÜK girebilesin diye -
+    // varsayılan bugün, ama tarihi değiştirip geçmiş bir günü seçebilirsin
+    // (max=bugün, gelecek tarih girilemez). O gün zaten bir kaydın varsa
+    // saveWeightLog otomatik üzerine yazar (aynı kullanıcı+tarih = tek satır).
+    +'<input type="date" id="newWeightDateInp" value="'+today+'" max="'+today+'" style="width:100%;margin-top:10px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:8px 12px;color:var(--text);font-size:13px;outline:none">'
+    +'<div style="display:flex;gap:8px;margin-top:8px">'
     +'<input type="number" step="0.1" id="newWeightInp" placeholder="76.5 kg" style="flex:1;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:8px 12px;color:var(--text);font-size:13px;outline:none">'
     +'<button onclick="addWeightLog(this.dataset.uid)" data-uid="'+p.id+'" style="background:var(--acc);border:none;border-radius:6px;padding:8px 16px;color:#0c0c0c;font-weight:700;cursor:pointer;font-size:12px">+ Ekle</button>'
     +'</div>'
@@ -9238,11 +9255,18 @@ async function addWeightLog(uid){
   const w = parseFloat(inp?.value);
   if(!w) return;
   const today = localDateStr();
-  const {error: logErr} = await saveWeightLog(uid, w, today);
-  // Update profile weight
+  // Tarih seçilmemiş/geçersizse ya da gelecek bir tarihse (max zaten
+  // bugünle sınırlı ama elle input'a yazılabildiği için yine de koruyoruz)
+  // bugüne düşülür.
+  const dateInp = document.getElementById('newWeightDateInp')?.value;
+  const date = (dateInp && dateInp<=today) ? dateInp : today;
+  const {error: logErr} = await saveWeightLog(uid, w, date);
+  // Profildeki "güncel kilo" alanı SADECE bugünün kaydı girilince güncellenir -
+  // geriye dönük (geçmiş bir tarih için) girilen bir ölçüm, kullanıcının
+  // GÜNCEL kilosunu eski bir değerle yanlışlıkla ezmemeli.
   const p = activeProfile();
   let profErr = null;
-  if(p){ p.weight = w; ({error: profErr} = await sb.from('profiles').update({weight: w}).eq('id', uid)); if(profErr) console.error('addWeightLog profiles error:', profErr); }
+  if(p && date===today){ p.weight = w; ({error: profErr} = await sb.from('profiles').update({weight: w}).eq('id', uid)); if(profErr) console.error('addWeightLog profiles error:', profErr); }
   inp.value = '';
   renderWeightLogCard(activeProfile());
   renderAll();
@@ -11023,6 +11047,79 @@ function toggleTheme(){
 // zaten uygulandi (FOUC onlemek icin) - burada sadece Profil'deki buton
 // etiketini (🌙/☀️) o mevcut duruma gore eslestiriyoruz.
 updateThemeToggleBtn();
+
+// ── PULL-TO-REFRESH ──
+// manifest.json'da display:"standalone" olduğu için (ana ekrana eklenmiş
+// PWA) tarayıcının kendi "aşağı çek → yenile" jesti çoğu cihazda devre dışı
+// kalıyor - bu yüzden aynı deneyimi kendimiz kuruyoruz. Sadece sayfanın EN
+// ÜSTÜNDEYKEN (window.scrollY<=0) VE dokunuşun aktif ekranın (.screen.active)
+// İÇİNDEN başladığı durumlarda devreye girer - modal/bottom-sheet gibi
+// document.body'ye doğrudan eklenen (dolayısıyla .screen'in dışında kalan)
+// kaydırılabilir katmanlarda yanlışlıkla tetiklenmesin diye.
+let _ptrStartY = null, _ptrPulling = false, _ptrTriggered = false;
+const PTR_THRESHOLD = 70, PTR_MAX = 110, PTR_BAR_H = 52;
+function refreshCurrentScreen(){
+  const active = document.querySelector('.screen.active');
+  if(!active) return Promise.resolve();
+  if(active.id==='screen-dashboard') return renderDashboard();
+  if(active.id==='screen-workout') return renderAll();
+  if(active.id==='screen-stats') return renderStats();
+  if(active.id==='screen-nutrition') return renderNutrition();
+  if(active.id==='screen-profile') return renderProfileScreen();
+  if(active.id==='screen-workouts'){
+    const subs = Array.from(document.querySelectorAll('#woSubtabs .wo-subtab'));
+    const idx = subs.findIndex(b=>b.classList.contains('active'));
+    return Promise.resolve(renderWoTab(idx===1?'challenge':idx===2?'exercises':'split'));
+  }
+  return Promise.resolve();
+}
+function initPullToRefresh(){
+  const banner = document.createElement('div');
+  banner.id = 'ptrBanner';
+  banner.style.cssText = `position:fixed;top:0;left:0;right:0;height:${PTR_BAR_H}px;display:flex;align-items:center;justify-content:center;gap:8px;background:var(--surface);border-bottom:1px solid var(--border);z-index:6000;transform:translateY(-100%);transition:transform .2s ease;font-size:12px;color:var(--text-muted)`;
+  banner.innerHTML = `<span id="ptrIcon" style="display:inline-block;font-size:15px;transition:transform .15s ease">⬇️</span><span id="ptrLabel">Yenilemek için çek</span>`;
+  document.body.appendChild(banner);
+  const setBarY = (px)=>{ banner.style.transform = `translateY(${px-PTR_BAR_H}px)`; };
+
+  document.addEventListener('touchstart', (e)=>{
+    if(_ptrTriggered || window.scrollY>0 || !e.target.closest('.screen.active')){ _ptrStartY=null; return; }
+    _ptrStartY = e.touches[0].clientY;
+    _ptrPulling = false;
+  }, {passive:true});
+
+  document.addEventListener('touchmove', (e)=>{
+    if(_ptrStartY==null || _ptrTriggered) return;
+    const dy = e.touches[0].clientY - _ptrStartY;
+    if(dy<=0 || window.scrollY>0){ _ptrStartY=null; _ptrPulling=false; banner.style.transition='transform .2s ease'; setBarY(0); return; }
+    _ptrPulling = true;
+    const pull = Math.min(dy*0.5, PTR_MAX);
+    banner.style.transition = 'none';
+    setBarY(pull);
+    const icon = document.getElementById('ptrIcon'), label = document.getElementById('ptrLabel');
+    if(pull>=PTR_THRESHOLD){ icon.style.transform='rotate(180deg)'; label.textContent='Bırak, yenile'; }
+    else { icon.style.transform='rotate(0deg)'; label.textContent='Yenilemek için çek'; }
+  }, {passive:true});
+
+  document.addEventListener('touchend', async ()=>{
+    if(!_ptrPulling || _ptrTriggered){ _ptrStartY=null; _ptrPulling=false; return; }
+    const m = /translateY\(([-\d.]+)px\)/.exec(banner.style.transform);
+    const pulled = m ? parseFloat(m[1])+PTR_BAR_H : 0;
+    banner.style.transition = 'transform .2s ease';
+    _ptrStartY = null; _ptrPulling = false;
+    if(pulled < PTR_THRESHOLD){ setBarY(0); return; }
+    _ptrTriggered = true;
+    document.getElementById('ptrIcon').innerHTML = '<span style="display:inline-block;animation:spin .7s linear infinite">⟳</span>';
+    document.getElementById('ptrLabel').textContent = 'Yenileniyor...';
+    setBarY(PTR_BAR_H);
+    try{ await refreshCurrentScreen(); } catch(e){ console.error('pull-to-refresh yenileme hatası:', e); }
+    await new Promise(r=>setTimeout(r,300));
+    setBarY(0);
+    document.getElementById('ptrIcon').textContent = '⬇️';
+    document.getElementById('ptrLabel').textContent = 'Yenilemek için çek';
+    _ptrTriggered = false;
+  }, {passive:true});
+}
+initPullToRefresh();
 
 handleHashParams();
 
