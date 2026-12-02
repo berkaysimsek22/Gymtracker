@@ -9218,10 +9218,16 @@ async function renderWeightLogCard(p){
       +'</div>';
   }).join('');
   
+  const today = localDateStr();
   el.innerHTML = '<div class="prof-section">'
     +'<h3>⚖️ Kilo Takibi</h3>'
     +(logs.length ? rows : '<div style="font-size:11px;color:var(--muted);text-align:center;padding:10px">Henüz ölçüm yok</div>')
-    +'<div style="display:flex;gap:8px;margin-top:10px">'
+    // Eklemeyi unuttuğun bir günün kaydını GERİYE DÖNÜK girebilesin diye -
+    // varsayılan bugün, ama tarihi değiştirip geçmiş bir günü seçebilirsin
+    // (max=bugün, gelecek tarih girilemez). O gün zaten bir kaydın varsa
+    // saveWeightLog otomatik üzerine yazar (aynı kullanıcı+tarih = tek satır).
+    +'<input type="date" id="newWeightDateInp" value="'+today+'" max="'+today+'" style="width:100%;margin-top:10px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:8px 12px;color:var(--text);font-size:13px;outline:none">'
+    +'<div style="display:flex;gap:8px;margin-top:8px">'
     +'<input type="number" step="0.1" id="newWeightInp" placeholder="76.5 kg" style="flex:1;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:8px 12px;color:var(--text);font-size:13px;outline:none">'
     +'<button onclick="addWeightLog(this.dataset.uid)" data-uid="'+p.id+'" style="background:var(--acc);border:none;border-radius:6px;padding:8px 16px;color:#0c0c0c;font-weight:700;cursor:pointer;font-size:12px">+ Ekle</button>'
     +'</div>'
@@ -9249,11 +9255,18 @@ async function addWeightLog(uid){
   const w = parseFloat(inp?.value);
   if(!w) return;
   const today = localDateStr();
-  const {error: logErr} = await saveWeightLog(uid, w, today);
-  // Update profile weight
+  // Tarih seçilmemiş/geçersizse ya da gelecek bir tarihse (max zaten
+  // bugünle sınırlı ama elle input'a yazılabildiği için yine de koruyoruz)
+  // bugüne düşülür.
+  const dateInp = document.getElementById('newWeightDateInp')?.value;
+  const date = (dateInp && dateInp<=today) ? dateInp : today;
+  const {error: logErr} = await saveWeightLog(uid, w, date);
+  // Profildeki "güncel kilo" alanı SADECE bugünün kaydı girilince güncellenir -
+  // geriye dönük (geçmiş bir tarih için) girilen bir ölçüm, kullanıcının
+  // GÜNCEL kilosunu eski bir değerle yanlışlıkla ezmemeli.
   const p = activeProfile();
   let profErr = null;
-  if(p){ p.weight = w; ({error: profErr} = await sb.from('profiles').update({weight: w}).eq('id', uid)); if(profErr) console.error('addWeightLog profiles error:', profErr); }
+  if(p && date===today){ p.weight = w; ({error: profErr} = await sb.from('profiles').update({weight: w}).eq('id', uid)); if(profErr) console.error('addWeightLog profiles error:', profErr); }
   inp.value = '';
   renderWeightLogCard(activeProfile());
   renderAll();
