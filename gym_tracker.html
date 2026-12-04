@@ -734,6 +734,7 @@ button:active{transform:scale(.97)}
     <div class="pr-section" style="margin-top:14px"><h3>Favori PR</h3><div id="favoritePrCard"></div></div>
     <div class="pr-section" style="margin-top:14px"><h3>💊 Takviye Takibi</h3><div id="suppStreakList"></div></div>
     <div class="pr-section" style="margin-top:14px"><h3>Egzersiz Bazlı Ortalama RIR</h3><div id="rirStatsList"></div></div>
+    <div id="statsResetCard" style="margin:14px 16px 20px"></div>
   </div>
 
   <div class="screen" id="screen-nutrition">
@@ -2115,8 +2116,9 @@ async function renderDashWeightTrend(){
   const deltaTxt = delta===0 ? '±0 kg' : `${delta>0?'+':''}${delta} kg`;
   // Hedef tahmini: İstatistik sekmesindeki kilo grafiğiyle AYNI mekanizma
   // (computeWeightTrend/effectiveGoalProjectionInput/projectGoalDate) - son
-  // 7 ölçümden çıkan trend, program yoksa standart hıza düşüyor.
-  const trend = computeWeightTrend(points.map(pt=>({date:pt.date, weight:pt.weight})));
+  // 7 ölçümden, ama trend SADECE son 3 haftaya (recentWeightLogsForTrend)
+  // göre hesaplanıyor, program yoksa standart hıza düşüyor.
+  const trend = computeWeightTrend(recentWeightLogsForTrend(points.map(pt=>({date:pt.date, weight:pt.weight}))));
   const program = effectiveGoalProjectionInput(p);
   let goalHtml = '';
   if(program && program.targetWeight!=null && program.direction && program.direction!=='maintain'){
@@ -3868,7 +3870,7 @@ function buildExCard(ex, di, ei, prevSets) {
     const prevHintHtml = prev ? `<div class="prev-hint" style="grid-column:2/4;font-size:10px;color:var(--text-muted);margin-top:-2px">Önceki: ${prev.weight}kg${prev.reps?` × ${prev.reps}`:''}</div>` : '';
     setRows += `<div class="set-row${isDone?' sdone':''}${isWarmup?' warmup-row':''}" id="sr_${k}">
       <div class="snum">${s+1}${rirBadgeHtml}</div>
-      <input class="sinput" type="number" step="0.5" min="0" inputmode="decimal" placeholder="${sd.weight||prevWeightTxt||'kg'}" value="${sd.weight||''}" id="sw_${k}" oninput="qSave('${uid}',${di},${ei},${s},'weight',this.value)">
+      <input class="sinput" type="text" inputmode="decimal" placeholder="${sd.weight||prevWeightTxt||'kg'}" value="${sd.weight||''}" id="sw_${k}" oninput="qSave('${uid}',${di},${ei},${s},'weight',this.value)">
       <input class="sinput" type="text" inputmode="numeric" pattern="[0-9]*" placeholder="${sd.reps||(prev?prev.reps:'')||repTarget}" value="${sd.reps||''}" id="sr2_${k}" oninput="qSave('${uid}',${di},${ei},${s},'reps',this.value)">
       <button class="chk-btn${isDone?' chk':''}" id="cb_${k}" onclick="toggleSet('${uid}',${di},${ei},${s},${ex.restSec})">${isDone?"✓":"☐"}</button>
       ${prevHintHtml}
@@ -3963,8 +3965,24 @@ async function copyExerciseInfo(di, ei, btnEl){
   if(!ok) alert('Kopyalanamadı, tarayıcı izin vermiyor olabilir.');
 }
 
+// Türkçe/mobil klavyelerde ondalık ayracı genelde virgül ("82,5") - ağırlık
+// alanı eskiden type="number" idi ve HTML5'in "geçerli kayan nokta sayısı"
+// kuralı virgülü KABUL ETMEZ: tarayıcı böyle bir değeri SESSİZCE ""'e
+// sıfırlıyordu (input.value okununca). Bu da "kg girip tıklayınca
+// kaydetmeme" şikayetinin asıl sebebiydi - weight hiç setCache'e girmiyordu,
+// hata da fırlatılmadığı için fark edilmiyordu. Artık alan type="text" ve
+// virgülü burada kendimiz noktaya çevirip ayrıştırıyoruz.
+function parseWeightStr(v){
+  if(v==null) return null;
+  const s = String(v).trim().replace(',', '.');
+  if(!s) return null;
+  const n = parseFloat(s);
+  return isNaN(n) ? null : n;
+}
+
 function qSave(uid,di,ei,si,field,val){
   if(si===-1){setCache['exn_'+uid+'_'+di+'_'+ei]=val;return;}
+  if(field==='weight'){ saveSet(uid,di,ei,si,{weight:parseWeightStr(val)}); return; }
   saveSet(uid,di,ei,si,{[field]:val});
 }
 
@@ -4182,7 +4200,8 @@ async function toggleSet(uid,di,ei,si,rs){
   if(!setCache[k])setCache[k]={};
   const sw=document.getElementById('sw_'+k),sr=document.getElementById('sr2_'+k);
   const fields={};
-  if(sw&&sw.value)fields.weight=parseFloat(sw.value);
+  const wv=parseWeightStr(sw?.value);
+  if(wv!=null)fields.weight=wv;
   if(sr&&sr.value)fields.reps=sr.value;
   const newDone=!setCache[k].done;
   fields.done=newDone;
@@ -5134,6 +5153,23 @@ function computeWeightTrend(logs){
   const interceptKg = (sumY - slopePerDay*sumX)/n;
   return {slopePerDay, interceptKg, t0};
 }
+// computeWeightTrend'e verilmeden ÖNCE, logs'u SON N GÜNE (varsayılan 21 -
+// 3 hafta) daraltır. BUG: trend hesabı tüm geçmişe (ör. aylarca süren düz
+// bir dönem + yakın zamandaki asıl değişim) göre yapılınca, uzun düz dönem
+// eğimi suluyor ve "hedef tahmini" gerçekte çok yakınken aylarca uzak
+// çıkıyordu (ör. hedefe 0.8kg kalmışken tahmin 7 ay sonrasına düşüyordu) -
+// kullanıcı bunu fark edip bildirdi. Son 21 günde yeterli (>=2) kayıt
+// YOKSA (ör. ayda bir tartılan birisi) eski davranışa (TÜM kayıtlar)
+// düşülür - aksi halde seyrek tartılanlar için tahmin tamamen kaybolurdu.
+function recentWeightLogsForTrend(logs, days){
+  days = days || 21;
+  if(!logs || logs.length<2) return logs;
+  const cutoff = new Date();
+  cutoff.setHours(0,0,0,0);
+  cutoff.setDate(cutoff.getDate()-days);
+  const recent = logs.filter(l=>new Date(l.date) >= cutoff);
+  return recent.length>=2 ? recent : logs;
+}
 // trend: computeWeightTrend sonucu. Hedefe ulaşılacak tahmini Date'i
 // döner; trend yönü hedeften uzaklaşıyorsa ya da neredeyse düzse (sıfıra
 // çok yakın eğim) null döner - "mevcut trendle tahmin çıkarılamıyor" demek.
@@ -5231,8 +5267,11 @@ async function renderWeightChart(p){
 
   // Hedef tahmini: "Beslenme Programı" sihirbazı doldurulmuşsa onun gerçek
   // hızı, doldurulmamışsa (sadece "Hedef Kilo" alanı varsa) standart hız
-  // varsayılarak gösterilir - bkz. effectiveGoalProjectionInput.
-  const trend = computeWeightTrend(logs.map(l=>({date:l.date, weight:l.weight})));
+  // varsayılarak gösterilir - bkz. effectiveGoalProjectionInput. Trend
+  // SADECE son 3 haftaya göre hesaplanıyor (recentWeightLogsForTrend) -
+  // grafiğin kendisi tüm geçmişi gösterse de, projeksiyon güncel hıza
+  // göre yapılsın diye (bkz. fonksiyonun üstündeki yorum).
+  const trend = computeWeightTrend(recentWeightLogsForTrend(logs.map(l=>({date:l.date, weight:l.weight}))));
   const program = effectiveGoalProjectionInput(p);
   let projectionHtml = '';
   if(program && program.targetWeight!=null && program.direction && program.direction!=='maintain'){
@@ -5451,6 +5490,48 @@ async function renderStats(){
     else if(avg<=0.5){hint='⚠️ Ağırlığı düşür veya dinlen';hintColor='var(--danger)';}
     return `<div class="pr-item"><div class="pr-ex">${n}</div><div class="pr-v" style="font-size:15px">${avgR}</div><div class="pr-d" style="color:${hintColor}">${hint}</div></div>`;
   }).join(''):'<div class="empty-state">Henüz RIR verisi yok.</div>';
+  renderStatsResetCard();
+}
+
+// workout_sets satirlari (day_index,exercise_index) ile tutuldugu icin,
+// split/hareket degisince ESKI bir hareketin agirligi o slota gelen YENI
+// hareketin PR'iymis gibi gorunebiliyor (exercise_name sutunu NULL'sa -
+// migration oncesi veya hic calistirilmamissa - bu uyusmazlik tespit
+// edilemiyor, bkz. isWorkoutSetRowStale). Kullanicinin bunlari TEK TEK elle
+// duzeltmesi yerine, tum antrenman GECMISINI (set_history + workout_sets +
+// session_logs) sifirlayip sifirdan baslamasina izin veriyor - beslenme/
+// kilo/program BU işlemden ETKİLENMEZ, sadece antrenman/PR/rekor verisi silinir.
+function renderStatsResetCard(){
+  const el = document.getElementById('statsResetCard');
+  const p = activeProfile();
+  if(!el || !p) return;
+  el.innerHTML = `<div class="prof-section" style="border-color:rgba(255,92,56,.25)">
+    <h3 style="color:var(--acc2)">⚠️ Antrenman Geçmişini Sıfırla</h3>
+    <p style="font-size:11px;color:var(--muted);margin-bottom:10px;line-height:1.5">Tüm set/PR/antrenman geçmişini (bu sayfadaki her şey: rekorlar, toplam antrenman/set sayısı, kas yoğunluğu geçmişi) kalıcı olarak siler - yanlış görünen eski kayıtları (hareket değişince eski ağırlığın yeni harekete sızması gibi) temizlemenin tek yolu bu. Beslenme, kilo takibi ve programın ETKİLENMEZ. Bu işlem geri alınamaz.</p>
+    <button class="btn btn-danger" style="width:100%" onclick="resetWorkoutStats()">🗑 Antrenman Geçmişini Sıfırla</button>
+  </div>`;
+}
+async function resetWorkoutStats(){
+  const p = activeProfile();
+  const uid = p?.id;
+  if(!uid) return;
+  if(!confirm(`"${p.name||'Bu kullanıcı'}" için TÜM antrenman geçmişi (set kayıtları, kişisel rekorlar, tamamlanan antrenman sayısı) kalıcı olarak silinecek. Beslenme ve kilo takibi etkilenmez.\n\nDevam edilsin mi?`)) return;
+  if(!confirm('Son onay: bu işlem geri alınamaz. Emin misin?')) return;
+  try{
+    await sb.from('workout_sets').delete().eq('user_id', uid);
+    await sb.from('set_history').delete().eq('user_id', uid);
+    await sb.from('session_logs').delete().eq('user_id', uid);
+  }catch(e){ console.error('resetWorkoutStats error:', e); alert('Sıfırlama sırasında bir hata oluştu, tekrar dene.'); return; }
+  Object.keys(setCache).forEach(k=>{ if(k.startsWith(uid+'_')) delete setCache[k]; });
+  sessionCache = [];
+  await renderStats();
+  renderWeekGrid();
+  renderDayContent(curDay);
+  const t=document.createElement('div');
+  t.style.cssText='position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid rgba(52,211,153,.3);border-radius:12px;padding:12px 20px;z-index:10000;font-size:13px;color:#34d399';
+  t.textContent = 'Antrenman geçmişi sıfırlandı ✓';
+  document.body.appendChild(t);
+  setTimeout(()=>t.remove(),3000);
 }
 
 // ── NUTRITION ──
@@ -6321,22 +6402,22 @@ function _woWarm(name, muscle, warmupReps, sets, reps, restSec){
 const POPULAR_SPLITS = [
   {id:'full_body', name:'Full Body', days:3, tagline:'Her antrenmanda tüm vücut — başlangıç/orta seviye için en verimli frekans.',
     schedule:[
-      {name:'Full Body A',type:'full',day:'Pazartesi',warmup:null,exercises:[_woEx('Squat','Quad · Glute',3,'8-10',120),_woEx('Incline Bench Press','Göğüs (Üst)',3,'8-10',120),_woEx('Seated Row','Sırt',3,'8-10',90),_woEx('Overhead Press','Omuz',3,'8-10',90),_woEx('Lat Pulldown','Sırt',3,'10-12',90),_woEx('Plank','Karın',3,'45sn',60),_woEx('Cable Lateral Raise','Omuz',3,'15-20',60),_woEx('Seated Leg Curl','Hamstring',3,'10-12',60),_woEx('Face Pull','Omuz (Arka)',3,'15-20',60),_woEx('Hammer Curl','Biceps',3,'12',60),_woEx('Tricep Pushdown','Triceps',3,'12-15',45),_woEx('Calf Raise','Baldır',3,'15',45),_woEx('Shrug','Trapez',3,'12-15',60)]},
+      {name:'Full Body A',type:'full',day:'Pazartesi',warmup:null,exercises:[_woWarm('Squat','Quad · Glute','10',3,'8-10',120),_woWarm('Incline Bench Press','Göğüs (Üst)','10',3,'8-10',120),_woWarm('Seated Row','Sırt','10',3,'8-10',90),_woWarm('Overhead Press','Omuz','10',3,'8-10',90),_woWarm('Lat Pulldown','Sırt','12',3,'10-12',90),_woEx('Plank','Karın',3,'45sn',60),_woWarm('Cable Lateral Raise','Omuz','15',3,'15-20',60),_woWarm('Seated Leg Curl','Hamstring','12',3,'10-12',60),_woWarm('Face Pull','Omuz (Arka)','15',3,'15-20',60),_woWarm('Hammer Curl','Biceps','12',3,'12',60),_woWarm('Tricep Pushdown','Triceps','15',3,'12-15',45),_woWarm('Calf Raise','Baldır','12',3,'15',45),_woWarm('Shrug','Trapez','15',3,'12-15',60)]},
       {name:'Dinlenme',type:'rest',day:'Salı',warmup:null,exercises:[]},
-      {name:'Full Body B',type:'full',day:'Çarşamba',warmup:null,exercises:[_woEx('Romanian Deadlift','Hamstring · Glute',3,'8-10',120),_woEx('Pull-Up','Sırt',3,'10-12',90),_woEx('Leg Press','Quad',3,'10-12',90),_woEx('Chest Supported Row','Sırt',3,'10,10,8',90),_woEx('Shoulder Press','Omuz',3,'10-12',90),_woEx('Cable Fly','Göğüs',3,'10-12',90),_woEx('Lateral Raise','Omuz',3,'12-15',60),_woEx('Cable Crunch','Karın',3,'15',60),_woEx('Shrug','Trapez',3,'12-15',60),_woEx('Reverse Pec Deck','Omuz (Arka)',3,'15',60),_woEx('Hammer Curl','Biceps',3,'12',60),_woEx('Overhead Triceps Extension','Triceps',3,'12',60),_woEx('Seated Calf Raise','Baldır',3,'15',45)]},
+      {name:'Full Body B',type:'full',day:'Çarşamba',warmup:null,exercises:[_woWarm('Romanian Deadlift','Hamstring · Glute','10',3,'8-10',120),_woWarm('Pull-Up','Sırt','12',3,'10-12',90),_woWarm('Leg Press','Quad','12',3,'10-12',90),_woWarm('Chest Supported Row','Sırt','10',3,'10,10,8',90),_woWarm('Shoulder Press','Omuz','12',3,'10-12',90),_woWarm('Cable Fly','Göğüs','12',3,'10-12',90),_woWarm('Lateral Raise','Omuz','15',3,'12-15',60),_woEx('Cable Crunch','Karın',3,'15',60),_woWarm('Shrug','Trapez','15',3,'12-15',60),_woWarm('Reverse Pec Deck','Omuz (Arka)','12',3,'15',60),_woWarm('Hammer Curl','Biceps','12',3,'12',60),_woWarm('Overhead Triceps Extension','Triceps','12',3,'12',60),_woWarm('Seated Calf Raise','Baldır','12',3,'15',45)]},
       {name:'Dinlenme',type:'rest',day:'Perşembe',warmup:null,exercises:[]},
-      {name:'Full Body A',type:'full',day:'Cuma',warmup:null,exercises:[_woEx('Squat','Quad · Glute',3,'8-10',120),_woEx('Incline Bench Press','Göğüs (Üst)',3,'8-10',120),_woEx('Seated Row','Sırt',3,'8-10',90),_woEx('Overhead Press','Omuz',3,'8-10',90),_woEx('Lat Pulldown','Sırt',3,'10-12',90),_woEx('Plank','Karın',3,'45sn',60),_woEx('Cable Lateral Raise','Omuz',3,'15-20',60),_woEx('Seated Leg Curl','Hamstring',3,'10-12',60),_woEx('Face Pull','Omuz (Arka)',3,'15-20',60),_woEx('Hammer Curl','Biceps',3,'12',60),_woEx('Tricep Pushdown','Triceps',3,'12-15',45),_woEx('Calf Raise','Baldır',3,'15',45),_woEx('Shrug','Trapez',3,'12-15',60)]},
+      {name:'Full Body A',type:'full',day:'Cuma',warmup:null,exercises:[_woWarm('Squat','Quad · Glute','10',3,'8-10',120),_woWarm('Incline Bench Press','Göğüs (Üst)','10',3,'8-10',120),_woWarm('Seated Row','Sırt','10',3,'8-10',90),_woWarm('Overhead Press','Omuz','10',3,'8-10',90),_woWarm('Lat Pulldown','Sırt','12',3,'10-12',90),_woEx('Plank','Karın',3,'45sn',60),_woWarm('Cable Lateral Raise','Omuz','15',3,'15-20',60),_woWarm('Seated Leg Curl','Hamstring','12',3,'10-12',60),_woWarm('Face Pull','Omuz (Arka)','15',3,'15-20',60),_woWarm('Hammer Curl','Biceps','12',3,'12',60),_woWarm('Tricep Pushdown','Triceps','15',3,'12-15',45),_woWarm('Calf Raise','Baldır','12',3,'15',45),_woWarm('Shrug','Trapez','15',3,'12-15',60)]},
       {name:'Dinlenme',type:'rest',day:'Cumartesi',warmup:null,exercises:[]},
       {name:'Dinlenme',type:'rest',day:'Pazar',warmup:null,exercises:[]},
     ]},
   {id:'ppl_x2', name:'Push / Pull / Legs', days:6, tagline:'İtiş, çekiş ve bacak günleri haftada 2x — hacim ve kas gelişimi için klasik.',
     schedule:[
-      {name:'Push A',type:'full',day:'Pazartesi',warmup:null,exercises:[_woEx('Incline Bench Press','Göğüs (Üst)',4,'6-8',120),_woEx('Overhead Press','Omuz',3,'8-10',90),_woEx('Cable Fly','Göğüs',3,'8-12',90),_woEx('Lateral Raise','Omuz',3,'12-15',60),_woEx('Overhead Triceps Extension','Triceps',3,'10-15',60),_woEx('Tricep Pushdown','Triceps',3,'12-15',45),_woEx('Plank','Karın',3,'45sn',60)]},
-      {name:'Pull A',type:'full',day:'Salı',warmup:null,exercises:[_woEx('Deadlift','Sırt · Hamstring',4,'5-8',150),_woEx('Pull-Up','Sırt',3,'AMRAP',90),_woEx('Seated Row','Sırt',3,'8-10',90),_woEx('Chest Supported Row','Sırt',3,'10,10,8',90),_woEx('Face Pull','Omuz (Arka)',3,'15-20',60),_woEx('Barbell Curl','Biceps',3,'10-12',60),_woEx('Shrug','Trapez',3,'12-15',60),_woEx('Reverse Pec Deck','Omuz (Arka)',3,'15',60)]},
-      {name:'Legs A',type:'full',day:'Çarşamba',warmup:null,exercises:[_woEx('Squat','Quad · Glute',4,'6-8',150),_woEx('Romanian Deadlift','Hamstring · Glute',3,'8-10',120),_woEx('Leg Press','Quad',3,'10-12',90),_woEx('Seated Leg Curl','Hamstring',3,'10-15',60),_woEx('Calf Raise','Baldır',4,'12-15',45),_woEx('Cable Crunch','Karın',3,'15',60),_woEx('Standing Calf Raise','Baldır',3,'15',45)]},
-      {name:'Push B',type:'full',day:'Perşembe',warmup:null,exercises:[_woEx('Flat Bench Press','Göğüs',4,'8-10',120),_woEx('Shoulder Press','Omuz',3,'8-12',90),_woEx('Seated DB Shoulder Press','Deltoid (Ön/Yan)',3,'10-12',90),_woEx('Dumbbell Fly','Göğüs',3,'12-15',60),_woEx('Cable Lateral Raise','Omuz',3,'15',60),_woEx('Tricep Pushdown','Triceps',3,'12-15',45),_woEx('Reverse Curl','Brachialis',3,'12-15',60)]},
-      {name:'Pull B',type:'full',day:'Cuma',warmup:null,exercises:[_woEx('Lat Pulldown','Sırt',4,'6-10',120),_woEx('Barbell Row','Sırt',3,'8-10',90),_woEx('Chin-Up','Sırt · Biceps',3,'10-12',90),_woEx('Reverse Pec Deck','Omuz (Arka)',3,'15-20',60),_woEx('Incline DB Curl','Biceps',3,'10-12',60),_woEx('Shrug','Trapez',3,'12-15',60),_woEx('Reverse Curl','Brachialis',3,'12-15',60)]},
-      {name:'Legs B',type:'full',day:'Cumartesi',warmup:null,exercises:[_woEx('Leg Press','Quad',4,'8-10',120),_woEx('Walking Lunge','Glute · Quad',3,'12',60),_woEx('Leg Extension','Quad',3,'12-15',60),_woEx('Lying Leg Curl','Hamstring',3,'12-15',60),_woEx('Seated Calf Raise','Baldır',4,'15',45),_woEx('Shrug','Trapez',3,'12-15',60),_woEx('Reverse Curl','Brachialis',3,'12-15',60),_woEx('Cable Crunch','Karın',3,'15',60)]},
+      {name:'Push A',type:'full',day:'Pazartesi',warmup:null,exercises:[_woWarm('Incline Bench Press','Göğüs (Üst)','10',4,'6-8',120),_woWarm('Overhead Press','Omuz','10',3,'8-10',90),_woWarm('Cable Fly','Göğüs','10',3,'8-12',90),_woWarm('Lateral Raise','Omuz','15',3,'12-15',60),_woWarm('Overhead Triceps Extension','Triceps','12',3,'10-15',60),_woEx('Tricep Pushdown','Triceps',3,'12-15',45),_woEx('Plank','Karın',3,'45sn',60)]},
+      {name:'Pull A',type:'full',day:'Salı',warmup:null,exercises:[_woWarm('Deadlift','Sırt · Hamstring','8',4,'5-8',150),_woEx('Pull-Up','Sırt',3,'AMRAP',90),_woEx('Seated Row','Sırt',3,'8-10',90),_woEx('Chest Supported Row','Sırt',3,'10,10,8',90),_woWarm('Face Pull','Omuz (Arka)','15',3,'15-20',60),_woWarm('Barbell Curl','Biceps','12',3,'10-12',60),_woWarm('Shrug','Trapez','15',3,'12-15',60),_woWarm('Reverse Pec Deck','Omuz (Arka)','12',3,'15',60)]},
+      {name:'Legs A',type:'full',day:'Çarşamba',warmup:null,exercises:[_woWarm('Squat','Quad · Glute','10',4,'6-8',150),_woWarm('Romanian Deadlift','Hamstring · Glute','10',3,'8-10',120),_woWarm('Leg Press','Quad','12',3,'10-12',90),_woWarm('Seated Leg Curl','Hamstring','12',3,'10-15',60),_woWarm('Calf Raise','Baldır','15',4,'12-15',45),_woEx('Cable Crunch','Karın',3,'15',60),_woEx('Standing Calf Raise','Baldır',3,'15',45)]},
+      {name:'Push B',type:'full',day:'Perşembe',warmup:null,exercises:[_woWarm('Flat Bench Press','Göğüs','10',4,'8-10',120),_woWarm('Shoulder Press','Omuz','10',3,'8-12',90),_woEx('Seated DB Shoulder Press','Deltoid (Ön/Yan)',3,'10-12',90),_woWarm('Dumbbell Fly','Göğüs','15',3,'12-15',60),_woWarm('Cable Lateral Raise','Omuz','12',3,'15',60),_woWarm('Tricep Pushdown','Triceps','15',3,'12-15',45),_woWarm('Reverse Curl','Brachialis','15',3,'12-15',60)]},
+      {name:'Pull B',type:'full',day:'Cuma',warmup:null,exercises:[_woWarm('Lat Pulldown','Sırt','10',4,'6-10',120),_woEx('Barbell Row','Sırt',3,'8-10',90),_woEx('Chin-Up','Sırt · Biceps',3,'10-12',90),_woWarm('Reverse Pec Deck','Omuz (Arka)','15',3,'15-20',60),_woWarm('Incline DB Curl','Biceps','12',3,'10-12',60),_woWarm('Shrug','Trapez','15',3,'12-15',60),_woWarm('Reverse Curl','Brachialis','15',3,'12-15',60)]},
+      {name:'Legs B',type:'full',day:'Cumartesi',warmup:null,exercises:[_woWarm('Leg Press','Quad','10',4,'8-10',120),_woWarm('Walking Lunge','Glute · Quad','12',3,'12',60),_woWarm('Leg Extension','Quad','15',3,'12-15',60),_woWarm('Lying Leg Curl','Hamstring','15',3,'12-15',60),_woWarm('Seated Calf Raise','Baldır','12',4,'15',45),_woWarm('Shrug','Trapez','15',3,'12-15',60),_woWarm('Reverse Curl','Brachialis','15',3,'12-15',60),_woEx('Cable Crunch','Karın',3,'15',60)]},
       {name:'Dinlenme',type:'rest',day:'Pazar',warmup:null,exercises:[]},
     ]},
   {id:'upper_lower', name:'Upper / Lower', days:4, tagline:'Üst/alt vücut ayrımı, haftada 2x tekrar — LOCKIN efektif hacim sistemiyle uyumlu güncel program.',
@@ -6351,71 +6432,71 @@ const POPULAR_SPLITS = [
     ]},
   {id:'bro_split', name:'Bro Split', days:5, tagline:'Her gün ayrı bir kas grubu — bodybuilding\'in en klasik programı.',
     schedule:[
-      {name:'Göğüs',type:'full',day:'Pazartesi',warmup:null,exercises:[_woEx('Incline Bench Press','Göğüs (Üst)',4,'8-10',120),_woEx('Dip','Göğüs · Triceps',3,'12-15',60),_woEx('Push Up','Göğüs',2,'AMRAP',60),_woEx('Cable Fly','Göğüs',3,'8-12',90),_woEx('Dumbbell Fly','Göğüs',3,'AMRAP',90)]},
-      {name:'Sırt',type:'full',day:'Salı',warmup:null,exercises:[_woEx('Deadlift','Sırt · Hamstring',4,'6-8',150),_woEx('Pull-Up','Sırt',3,'AMRAP',90),_woEx('Seated Row','Sırt',3,'8-10',90),_woEx('Chin-Up','Sırt · Biceps',3,'10-12',90),_woEx('Barbell Row','Sırt',3,'8,8,6',120),_woEx('Cable Row','Mid Back · Lat',3,'12',90),_woEx('Face Pull','Omuz (Arka)',3,'15-20',60),_woEx('Shrug','Trapez',3,'12-15',60),_woEx('Reverse Curl','Brachialis',3,'12-15',60)]},
-      {name:'Bacak',type:'full',day:'Çarşamba',warmup:null,exercises:[_woEx('Squat','Quad · Glute',4,'8-10',150),_woEx('Leg Press','Quad',3,'10-12',90),_woEx('Romanian Deadlift','Hamstring · Glute',5,'8-10',120),_woEx('Leg Extension','Quad',3,'12-15',60),_woEx('Calf Raise','Baldır',4,'12-15',45),_woEx('Seated Calf Raise','Soleus',5,'15',45),_woEx('Cable Crunch','Karın',3,'15',60)]},
-      {name:'Omuz',type:'full',day:'Perşembe',warmup:null,exercises:[_woEx('Overhead Press','Omuz',4,'8-10',120),_woEx('Lateral Raise','Omuz',4,'12-15',60),_woEx('Reverse Pec Deck','Omuz (Arka)',3,'15',60),_woEx('Front Raise','Omuz (Ön)',5,'12-15',60),_woEx('Shrug','Trapez',3,'12-15',60),_woEx('Cable Lateral Raise','Omuz',3,'15-20',60),_woEx('Reverse Curl','Brachialis',3,'12-15',60),_woEx('Cable Crunch','Karın',3,'15',60)]},
-      {name:'Kol',type:'full',day:'Cuma',warmup:null,exercises:[_woEx('Barbell Curl','Biceps',4,'10-12',60),_woEx('Incline DB Curl','Biceps',3,'10-12',60),_woEx('Overhead Triceps Extension','Triceps',3,'8-10',90),_woEx('Tricep Pushdown','Triceps',3,'10-15',45),_woEx('Hammer Curl','Biceps',3,'10-12',60),_woEx('DB Lateral Raise','Lateral Deltoid',3,'12',60),_woEx('Face Pull','Omuz (Arka)',3,'15-20',60),_woEx('Shrug','Trapez',3,'12-15',60),_woEx('Cable Crunch','Karın',3,'15',60)]},
+      {name:'Göğüs',type:'full',day:'Pazartesi',warmup:null,exercises:[_woWarm('Incline Bench Press','Göğüs (Üst)','10',4,'8-10',120),_woEx('Dip','Göğüs · Triceps',3,'12-15',60),_woEx('Push Up','Göğüs',2,'AMRAP',60),_woEx('Cable Fly','Göğüs',3,'8-12',90),_woEx('Dumbbell Fly','Göğüs',3,'AMRAP',90)]},
+      {name:'Sırt',type:'full',day:'Salı',warmup:null,exercises:[_woWarm('Deadlift','Sırt · Hamstring','10',4,'6-8',150),_woEx('Pull-Up','Sırt',3,'AMRAP',90),_woEx('Seated Row','Sırt',3,'8-10',90),_woEx('Chin-Up','Sırt · Biceps',3,'10-12',90),_woEx('Barbell Row','Sırt',3,'8,8,6',120),_woEx('Cable Row','Mid Back · Lat',3,'12',90),_woWarm('Face Pull','Omuz (Arka)','15',3,'15-20',60),_woWarm('Shrug','Trapez','15',3,'12-15',60),_woWarm('Reverse Curl','Brachialis','15',3,'12-15',60)]},
+      {name:'Bacak',type:'full',day:'Çarşamba',warmup:null,exercises:[_woWarm('Squat','Quad · Glute','10',4,'8-10',150),_woEx('Leg Press','Quad',3,'10-12',90),_woWarm('Romanian Deadlift','Hamstring · Glute','10',5,'8-10',120),_woWarm('Leg Extension','Quad','15',3,'12-15',60),_woWarm('Calf Raise','Baldır','15',4,'12-15',45),_woEx('Seated Calf Raise','Soleus',5,'15',45),_woEx('Cable Crunch','Karın',3,'15',60)]},
+      {name:'Omuz',type:'full',day:'Perşembe',warmup:null,exercises:[_woWarm('Overhead Press','Omuz','10',4,'8-10',120),_woEx('Lateral Raise','Omuz',4,'12-15',60),_woEx('Reverse Pec Deck','Omuz (Arka)',3,'15',60),_woEx('Front Raise','Omuz (Ön)',5,'12-15',60),_woWarm('Shrug','Trapez','15',3,'12-15',60),_woWarm('Cable Lateral Raise','Omuz','15',3,'15-20',60),_woWarm('Reverse Curl','Brachialis','15',3,'12-15',60),_woEx('Cable Crunch','Karın',3,'15',60)]},
+      {name:'Kol',type:'full',day:'Cuma',warmup:null,exercises:[_woWarm('Barbell Curl','Biceps','12',4,'10-12',60),_woEx('Incline DB Curl','Biceps',3,'10-12',60),_woWarm('Overhead Triceps Extension','Triceps','10',3,'8-10',90),_woEx('Tricep Pushdown','Triceps',3,'10-15',45),_woWarm('Hammer Curl','Biceps','12',3,'10-12',60),_woWarm('DB Lateral Raise','Lateral Deltoid','12',3,'12',60),_woEx('Face Pull','Omuz (Arka)',3,'15-20',60),_woWarm('Shrug','Trapez','15',3,'12-15',60),_woEx('Cable Crunch','Karın',3,'15',60)]},
       {name:'Dinlenme',type:'rest',day:'Cumartesi',warmup:null,exercises:[]},
       {name:'Dinlenme',type:'rest',day:'Pazar',warmup:null,exercises:[]},
     ]},
   {id:'arnold', name:'Arnold Split', days:6, tagline:'Arnold Schwarzenegger\'in klasik programı: Göğüs&Sırt / Omuz&Kol / Bacak, x2.',
     schedule:[
-      {name:'Göğüs & Sırt',type:'full',day:'Pazartesi',warmup:null,exercises:[_woEx('Incline Bench Press','Göğüs (Üst)',4,'8-10',120),_woEx('Seated Row','Sırt',4,'8-10',120),_woEx('Pull-Up','Sırt',3,'AMRAP',90),_woEx('Cable Fly','Göğüs',3,'10-12',90),_woEx('Dumbbell Fly','Göğüs',3,'12-15',60),_woEx('Face Pull','Omuz (Arka)',3,'15-20',60),_woEx('Cable Crunch','Karın',3,'15',60)]},
-      {name:'Omuz & Kol',type:'full',day:'Salı',warmup:null,exercises:[_woEx('Overhead Press','Omuz',4,'8-10',120),_woEx('Barbell Curl','Biceps',3,'10-12',60),_woEx('Lateral Raise','Omuz',3,'12-15',60),_woEx('Overhead Triceps Extension','Triceps',3,'8-10',90),_woEx('Front Raise','Omuz (Ön)',3,'12-15',60),_woEx('Incline DB Curl','Biceps',3,'10-12',60),_woEx('Shrug','Trapez',3,'12-15',60),_woEx('Reverse Curl','Ön Kol',3,'12-15',60)]},
-      {name:'Bacak',type:'full',day:'Çarşamba',warmup:null,exercises:[_woEx('Squat','Quad · Glute',4,'8-10',150),_woEx('Romanian Deadlift','Hamstring · Glute',3,'8-10',120),_woEx('Leg Press','Quad',3,'10-12',90),_woEx('Seated Leg Curl','Hamstring',3,'10-12',60),_woEx('Calf Raise','Baldır',4,'12-15',45),_woEx('Shrug','Trapez',3,'12-15',60)]},
-      {name:'Göğüs & Sırt',type:'full',day:'Perşembe',warmup:null,exercises:[_woEx('Chest Supported Row','Sırt',4,'8-12',90),_woEx('Dip','Göğüs · Triceps',3,'AMRAP',90),_woEx('Chin-Up','Sırt · Biceps',3,'10-12',90),_woEx('Cable Row','Sırt',3,'10-12',90),_woEx('Lat Pulldown','Latissimus Dorsi',3,'12',90),_woEx('Dumbbell Fly','Göğüs',4,'8-12',90),_woEx('Reverse Pec Deck','Omuz (Arka)',3,'15-20',60),_woEx('Cable Crunch','Karın',3,'15',60)]},
-      {name:'Omuz & Kol',type:'full',day:'Cuma',warmup:null,exercises:[_woEx('Shoulder Press','Omuz',4,'8-12',90),_woEx('Hammer Curl','Biceps',3,'10-12',60),_woEx('Cable Lateral Raise','Omuz',3,'12-15',60),_woEx('Tricep Pushdown','Triceps',3,'12-15',45),_woEx('Face Pull','Omuz (Arka)',3,'15',60),_woEx('Reverse Curl','Ön Kol',3,'12-15',60),_woEx('Shrug','Trapez',3,'12-15',60),_woEx('DB Lateral Raise','Lateral Deltoid',3,'12',60)]},
-      {name:'Bacak',type:'full',day:'Cumartesi',warmup:null,exercises:[_woEx('Leg Press','Quad',4,'8-10',120),_woEx('Walking Lunge','Glute · Quad',3,'10-12',60),_woEx('Leg Extension','Quad',3,'12-15',60),_woEx('Lying Leg Curl','Hamstring',3,'12-15',60),_woEx('Seated Calf Raise','Baldır',5,'15',45),_woEx('Cable Crunch','Karın',3,'15',60)]},
+      {name:'Göğüs & Sırt',type:'full',day:'Pazartesi',warmup:null,exercises:[_woWarm('Incline Bench Press','Göğüs (Üst)','10',4,'8-10',120),_woWarm('Seated Row','Sırt','10',4,'8-10',120),_woEx('Pull-Up','Sırt',3,'AMRAP',90),_woWarm('Cable Fly','Göğüs','12',3,'10-12',90),_woEx('Dumbbell Fly','Göğüs',3,'12-15',60),_woWarm('Face Pull','Omuz (Arka)','15',3,'15-20',60),_woEx('Cable Crunch','Karın',3,'15',60)]},
+      {name:'Omuz & Kol',type:'full',day:'Salı',warmup:null,exercises:[_woWarm('Overhead Press','Omuz','10',4,'8-10',120),_woWarm('Barbell Curl','Biceps','12',3,'10-12',60),_woWarm('Lateral Raise','Omuz','15',3,'12-15',60),_woWarm('Overhead Triceps Extension','Triceps','10',3,'8-10',90),_woWarm('Front Raise','Omuz (Ön)','15',3,'12-15',60),_woWarm('Incline DB Curl','Biceps','12',3,'10-12',60),_woWarm('Shrug','Trapez','15',3,'12-15',60),_woWarm('Reverse Curl','Ön Kol','15',3,'12-15',60)]},
+      {name:'Bacak',type:'full',day:'Çarşamba',warmup:null,exercises:[_woWarm('Squat','Quad · Glute','10',4,'8-10',150),_woWarm('Romanian Deadlift','Hamstring · Glute','10',3,'8-10',120),_woWarm('Leg Press','Quad','12',3,'10-12',90),_woWarm('Seated Leg Curl','Hamstring','12',3,'10-12',60),_woWarm('Calf Raise','Baldır','15',4,'12-15',45),_woWarm('Shrug','Trapez','15',3,'12-15',60)]},
+      {name:'Göğüs & Sırt',type:'full',day:'Perşembe',warmup:null,exercises:[_woWarm('Chest Supported Row','Sırt','10',4,'8-12',90),_woWarm('Dip','Göğüs · Triceps','8',3,'AMRAP',90),_woWarm('Chin-Up','Sırt · Biceps','12',3,'10-12',90),_woEx('Cable Row','Sırt',3,'10-12',90),_woEx('Lat Pulldown','Latissimus Dorsi',3,'12',90),_woWarm('Dumbbell Fly','Göğüs','10',4,'8-12',90),_woWarm('Reverse Pec Deck','Omuz (Arka)','15',3,'15-20',60),_woEx('Cable Crunch','Karın',3,'15',60)]},
+      {name:'Omuz & Kol',type:'full',day:'Cuma',warmup:null,exercises:[_woWarm('Shoulder Press','Omuz','10',4,'8-12',90),_woWarm('Hammer Curl','Biceps','12',3,'10-12',60),_woWarm('Cable Lateral Raise','Omuz','15',3,'12-15',60),_woWarm('Tricep Pushdown','Triceps','15',3,'12-15',45),_woWarm('Face Pull','Omuz (Arka)','12',3,'15',60),_woWarm('Reverse Curl','Ön Kol','15',3,'12-15',60),_woWarm('Shrug','Trapez','15',3,'12-15',60),_woWarm('DB Lateral Raise','Lateral Deltoid','12',3,'12',60)]},
+      {name:'Bacak',type:'full',day:'Cumartesi',warmup:null,exercises:[_woWarm('Leg Press','Quad','10',4,'8-10',120),_woWarm('Walking Lunge','Glute · Quad','12',3,'10-12',60),_woWarm('Leg Extension','Quad','15',3,'12-15',60),_woWarm('Lying Leg Curl','Hamstring','15',3,'12-15',60),_woWarm('Seated Calf Raise','Baldır','12',5,'15',45),_woEx('Cable Crunch','Karın',3,'15',60)]},
       {name:'Dinlenme',type:'rest',day:'Pazar',warmup:null,exercises:[]},
     ]},
   {id:'phul', name:'PHUL', days:4, tagline:'Power Hypertrophy Upper Lower — bir gün güç, bir gün hacim odaklı.',
     schedule:[
-      {name:'Upper Power',type:'full',day:'Pazartesi',warmup:null,exercises:[_woEx('Bench Press','Göğüs',5,'3-5',150),_woEx('Barbell Row','Sırt',5,'3-5',150),_woEx('Overhead Press','Omuz',3,'6-8',120),_woEx('Lat Pulldown','Sırt',3,'6-8',90),_woEx('Seated DB Shoulder Press','Deltoid (Ön/Yan)',3,'10-12',90),_woEx('Barbell Curl','Biceps',3,'8-10',60),_woEx('Tricep Pushdown','Triceps',3,'12-15',45),_woEx('Shrug','Trapez',3,'12-15',60),_woEx('Reverse Curl','Brachialis',3,'12-15',60)]},
-      {name:'Lower Power',type:'full',day:'Salı',warmup:null,exercises:[_woEx('Squat','Quad · Glute',5,'3-5',180),_woEx('Deadlift','Hamstring · Sırt',3,'3-5',180),_woEx('Leg Press','Quad',3,'8-10',90),_woEx('Pull-Up','Sırt',3,'AMRAP',90),_woEx('Leg Curl','Hamstring',3,'8-10',60),_woEx('Calf Raise','Baldır',4,'8-10',45),_woEx('Reverse Pec Deck','Omuz (Arka)',3,'15',60),_woEx('Hammer Curl','Biceps',3,'12',60),_woEx('Shrug','Trapez',3,'12-15',60),_woEx('Cable Crunch','Karın',3,'15',60)]},
+      {name:'Upper Power',type:'full',day:'Pazartesi',warmup:null,exercises:[_woWarm('Bench Press','Göğüs','8',5,'3-5',150),_woWarm('Barbell Row','Sırt','8',5,'3-5',150),_woWarm('Overhead Press','Omuz','10',3,'6-8',120),_woWarm('Lat Pulldown','Sırt','10',3,'6-8',90),_woWarm('Seated DB Shoulder Press','Deltoid (Ön/Yan)','12',3,'10-12',90),_woWarm('Barbell Curl','Biceps','10',3,'8-10',60),_woWarm('Tricep Pushdown','Triceps','15',3,'12-15',45),_woWarm('Shrug','Trapez','15',3,'12-15',60),_woWarm('Reverse Curl','Brachialis','15',3,'12-15',60)]},
+      {name:'Lower Power',type:'full',day:'Salı',warmup:null,exercises:[_woWarm('Squat','Quad · Glute','8',5,'3-5',180),_woWarm('Deadlift','Hamstring · Sırt','8',3,'3-5',180),_woWarm('Leg Press','Quad','10',3,'8-10',90),_woWarm('Pull-Up','Sırt','8',3,'AMRAP',90),_woWarm('Leg Curl','Hamstring','10',3,'8-10',60),_woWarm('Calf Raise','Baldır','10',4,'8-10',45),_woWarm('Reverse Pec Deck','Omuz (Arka)','12',3,'15',60),_woWarm('Hammer Curl','Biceps','12',3,'12',60),_woWarm('Shrug','Trapez','15',3,'12-15',60),_woEx('Cable Crunch','Karın',3,'15',60)]},
       {name:'Dinlenme',type:'rest',day:'Çarşamba',warmup:null,exercises:[]},
-      {name:'Upper Hypertrophy',type:'full',day:'Perşembe',warmup:null,exercises:[_woEx('Incline Bench Press','Göğüs (Üst)',4,'8-12',90),_woEx('Seated Row','Sırt',4,'8-12',90),_woEx('Seated DB Shoulder Press','Deltoid (Ön/Yan)',3,'10-12',90),_woEx('Lateral Raise','Omuz',3,'10-15',60),_woEx('Face Pull','Omuz (Arka)',3,'12-15',60),_woEx('Barbell Curl','Biceps',3,'8-12',60),_woEx('Overhead Triceps Extension','Triceps',3,'8-12',60),_woEx('Reverse Pec Deck','Omuz (Arka)',3,'15',60),_woEx('Shrug','Trapez',3,'12-15',60),_woEx('Cable Crunch','Karın',3,'15',60)]},
-      {name:'Lower Hypertrophy',type:'full',day:'Cuma',warmup:null,exercises:[_woEx('Squat','Quad · Glute',3,'8-12',90),_woEx('Romanian Deadlift','Hamstring · Glute',3,'8-12',90),_woEx('Walking Lunge','Glute · Quad',3,'10-12',60),_woEx('Close Grip Bench','Triceps',3,'10',90),_woEx('Seated Leg Curl','Hamstring',3,'10-12',60),_woEx('Calf Raise','Baldır',5,'12-15',45),_woEx('Reverse Curl','Brachialis',3,'12-15',60),_woEx('Cable Crunch','Karın',3,'15',60)]},
+      {name:'Upper Hypertrophy',type:'full',day:'Perşembe',warmup:null,exercises:[_woWarm('Incline Bench Press','Göğüs (Üst)','10',4,'8-12',90),_woWarm('Seated Row','Sırt','10',4,'8-12',90),_woWarm('Seated DB Shoulder Press','Deltoid (Ön/Yan)','12',3,'10-12',90),_woEx('Lateral Raise','Omuz',3,'10-15',60),_woEx('Face Pull','Omuz (Arka)',3,'12-15',60),_woWarm('Barbell Curl','Biceps','10',3,'8-12',60),_woWarm('Overhead Triceps Extension','Triceps','10',3,'8-12',60),_woWarm('Reverse Pec Deck','Omuz (Arka)','12',3,'15',60),_woWarm('Shrug','Trapez','15',3,'12-15',60),_woEx('Cable Crunch','Karın',3,'15',60)]},
+      {name:'Lower Hypertrophy',type:'full',day:'Cuma',warmup:null,exercises:[_woWarm('Squat','Quad · Glute','10',3,'8-12',90),_woWarm('Romanian Deadlift','Hamstring · Glute','10',3,'8-12',90),_woWarm('Walking Lunge','Glute · Quad','12',3,'10-12',60),_woWarm('Close Grip Bench','Triceps','12',3,'10',90),_woWarm('Seated Leg Curl','Hamstring','12',3,'10-12',60),_woWarm('Calf Raise','Baldır','15',5,'12-15',45),_woWarm('Reverse Curl','Brachialis','15',3,'12-15',60),_woEx('Cable Crunch','Karın',3,'15',60)]},
       {name:'Dinlenme',type:'rest',day:'Cumartesi',warmup:null,exercises:[]},
       {name:'Dinlenme',type:'rest',day:'Pazar',warmup:null,exercises:[]},
     ]},
   {id:'phat', name:'PHAT', days:5, tagline:'Power Hypertrophy Adaptive Training — güç günleri + kas grubu hipertrofisi.',
     schedule:[
-      {name:'Upper Power',type:'full',day:'Pazartesi',warmup:null,exercises:[_woEx('Bench Press','Göğüs',3,'3-5',150),_woEx('Weighted Pull-Up','Sırt',3,'3-5',150),_woEx('Overhead Press','Omuz',3,'5-8',120),_woEx('Barbell Row','Sırt',3,'5-8',120),_woEx('Seated DB Shoulder Press','Deltoid (Ön/Yan)',3,'10-12',90),_woEx('Close Grip Bench','Triceps',3,'10',90),_woEx('Barbell Curl','Biceps',3,'6-8',60),_woEx('Shrug','Trapez',3,'12-15',60),_woEx('Reverse Curl','Brachialis',3,'12-15',60)]},
-      {name:'Lower Power',type:'full',day:'Salı',warmup:null,exercises:[_woEx('Squat','Quad · Glute',3,'3-5',180),_woEx('Deadlift','Hamstring · Sırt',3,'3-5',180),_woEx('Leg Press','Quad',3,'8-10',90),_woEx('Leg Curl','Hamstring',3,'8-10',60),_woEx('Shrug','Trapez',3,'12-15',60),_woEx('Seated Calf Raise','Soleus',3,'15',45),_woEx('Reverse Curl','Brachialis',3,'12-15',60),_woEx('Cable Crunch','Karın',3,'15',60)]},
+      {name:'Upper Power',type:'full',day:'Pazartesi',warmup:null,exercises:[_woWarm('Bench Press','Göğüs','8',3,'3-5',150),_woWarm('Weighted Pull-Up','Sırt','8',3,'3-5',150),_woWarm('Overhead Press','Omuz','8',3,'5-8',120),_woWarm('Barbell Row','Sırt','8',3,'5-8',120),_woWarm('Seated DB Shoulder Press','Deltoid (Ön/Yan)','12',3,'10-12',90),_woWarm('Close Grip Bench','Triceps','12',3,'10',90),_woWarm('Barbell Curl','Biceps','10',3,'6-8',60),_woWarm('Shrug','Trapez','15',3,'12-15',60),_woWarm('Reverse Curl','Brachialis','15',3,'12-15',60)]},
+      {name:'Lower Power',type:'full',day:'Salı',warmup:null,exercises:[_woWarm('Squat','Quad · Glute','8',3,'3-5',180),_woWarm('Deadlift','Hamstring · Sırt','8',3,'3-5',180),_woWarm('Leg Press','Quad','10',3,'8-10',90),_woWarm('Leg Curl','Hamstring','10',3,'8-10',60),_woWarm('Shrug','Trapez','15',3,'12-15',60),_woWarm('Seated Calf Raise','Soleus','12',3,'15',45),_woWarm('Reverse Curl','Brachialis','15',3,'12-15',60),_woEx('Cable Crunch','Karın',3,'15',60)]},
       {name:'Dinlenme',type:'rest',day:'Çarşamba',warmup:null,exercises:[]},
-      {name:'Sırt & Omuz Hipertrofi',type:'full',day:'Perşembe',warmup:null,exercises:[_woEx('Pull-Up','Sırt',4,'8-12',90),_woEx('Seated Row','Sırt',3,'8-12',90),_woEx('Barbell Row','Sırt',3,'10-12',90),_woEx('Seated DB Shoulder Press','Deltoid (Ön/Yan)',3,'10-12',90),_woEx('Lateral Raise','Omuz',3,'12-15',60),_woEx('Face Pull','Omuz (Arka)',3,'15-20',60),_woEx('Shrug','Trapez',3,'12-15',60),_woEx('Reverse Pec Deck','Omuz (Arka)',3,'15',60),_woEx('Cable Crunch','Karın',3,'15',60)]},
-      {name:'Bacak Hipertrofi',type:'full',day:'Cuma',warmup:null,exercises:[_woEx('Squat','Quad · Glute',4,'8-12',90),_woEx('Leg Press','Quad',3,'12-15',60),_woEx('Romanian Deadlift','Hamstring · Glute',3,'8-12',90),_woEx('Walking Lunge','Glute · Quad',3,'10-12',60),_woEx('Calf Raise','Baldır',3,'12-15',45),_woEx('Seated Calf Raise','Soleus',3,'15',45),_woEx('Cable Crunch','Karın',3,'15',60)]},
-      {name:'Göğüs & Kol Hipertrofi',type:'full',day:'Cumartesi',warmup:null,exercises:[_woEx('Incline Bench Press','Göğüs (Üst)',4,'8-12',90),_woEx('Cable Fly','Göğüs',3,'12-15',60),_woEx('Overhead Triceps Extension','Triceps',3,'AMRAP',90),_woEx('Barbell Curl','Biceps',3,'8-12',60),_woEx('Incline DB Curl','Biceps',3,'8-12',60),_woEx('Tricep Pushdown','Triceps',3,'10-15',45),_woEx('Reverse Pec Deck','Omuz (Arka)',3,'15',60),_woEx('Reverse Curl','Brachialis',3,'12-15',60)]},
+      {name:'Sırt & Omuz Hipertrofi',type:'full',day:'Perşembe',warmup:null,exercises:[_woWarm('Pull-Up','Sırt','10',4,'8-12',90),_woEx('Seated Row','Sırt',3,'8-12',90),_woEx('Barbell Row','Sırt',3,'10-12',90),_woWarm('Seated DB Shoulder Press','Deltoid (Ön/Yan)','12',3,'10-12',90),_woEx('Lateral Raise','Omuz',3,'12-15',60),_woEx('Face Pull','Omuz (Arka)',3,'15-20',60),_woWarm('Shrug','Trapez','15',3,'12-15',60),_woWarm('Reverse Pec Deck','Omuz (Arka)','12',3,'15',60),_woEx('Cable Crunch','Karın',3,'15',60)]},
+      {name:'Bacak Hipertrofi',type:'full',day:'Cuma',warmup:null,exercises:[_woWarm('Squat','Quad · Glute','10',4,'8-12',90),_woEx('Leg Press','Quad',3,'12-15',60),_woWarm('Romanian Deadlift','Hamstring · Glute','10',3,'8-12',90),_woWarm('Walking Lunge','Glute · Quad','12',3,'10-12',60),_woWarm('Calf Raise','Baldır','15',3,'12-15',45),_woEx('Seated Calf Raise','Soleus',3,'15',45),_woEx('Cable Crunch','Karın',3,'15',60)]},
+      {name:'Göğüs & Kol Hipertrofi',type:'full',day:'Cumartesi',warmup:null,exercises:[_woWarm('Incline Bench Press','Göğüs (Üst)','10',4,'8-12',90),_woEx('Cable Fly','Göğüs',3,'12-15',60),_woWarm('Overhead Triceps Extension','Triceps','8',3,'AMRAP',90),_woWarm('Barbell Curl','Biceps','10',3,'8-12',60),_woEx('Incline DB Curl','Biceps',3,'8-12',60),_woWarm('Tricep Pushdown','Triceps','12',3,'10-15',45),_woWarm('Reverse Pec Deck','Omuz (Arka)','12',3,'15',60),_woWarm('Reverse Curl','Brachialis','15',3,'12-15',60)]},
       {name:'Dinlenme',type:'rest',day:'Pazar',warmup:null,exercises:[]},
     ]},
   {id:'531', name:'5/3/1 (Wendler)', days:4, tagline:'Jim Wendler\'ın kuvvet programı — 4 ana harekete odaklanır, yavaş ve istikrarlı ilerleme.',
     schedule:[
-      {name:'Squat Günü',type:'full',day:'Pazartesi',warmup:null,exercises:[_woEx('Back Squat','Quad · Glute',3,'5,5,5+',180),_woEx('Leg Press','Quad',3,'8-10',90),_woEx('Leg Curl','Hamstring',3,'10-12',60),_woEx('Plank','Karın',3,'45sn',60)]},
-      {name:'Bench Günü',type:'full',day:'Salı',warmup:null,exercises:[_woEx('Bench Press','Göğüs',3,'5,5,5+',180),_woEx('Incline DB Press','Göğüs',3,'8-10',90),_woEx('Triceps Pushdown','Triceps',3,'10-12',60),_woEx('Face Pull','Omuz (Arka)',3,'15',60)]},
+      {name:'Squat Günü',type:'full',day:'Pazartesi',warmup:null,exercises:[_woWarm('Back Squat','Quad · Glute','10',3,'5,5,5+',180),_woEx('Leg Press','Quad',3,'8-10',90),_woWarm('Leg Curl','Hamstring','12',3,'10-12',60),_woEx('Plank','Karın',3,'45sn',60)]},
+      {name:'Bench Günü',type:'full',day:'Salı',warmup:null,exercises:[_woWarm('Bench Press','Göğüs','10',3,'5,5,5+',180),_woEx('Incline DB Press','Göğüs',3,'8-10',90),_woWarm('Triceps Pushdown','Triceps','12',3,'10-12',60),_woWarm('Face Pull','Omuz (Arka)','12',3,'15',60)]},
       {name:'Dinlenme',type:'rest',day:'Çarşamba',warmup:null,exercises:[]},
-      {name:'Deadlift Günü',type:'full',day:'Perşembe',warmup:null,exercises:[_woEx('Deadlift','Hamstring · Sırt',3,'5,5,5+',180),_woEx('Romanian Deadlift','Hamstring',3,'8-10',90),_woEx('Barbell Row','Sırt',3,'8-10',90),_woEx('Hanging Leg Raise','Karın',3,'12',60)]},
-      {name:'OHP Günü',type:'full',day:'Cuma',warmup:null,exercises:[_woEx('Overhead Press','Omuz',3,'5,5,5+',180),_woEx('Chin-Up','Sırt · Biceps',3,'AMRAP',90),_woEx('Lateral Raise','Omuz',3,'12-15',60),_woEx('Barbell Curl','Biceps',3,'8-10',60)]},
+      {name:'Deadlift Günü',type:'full',day:'Perşembe',warmup:null,exercises:[_woWarm('Deadlift','Hamstring · Sırt','10',3,'5,5,5+',180),_woEx('Romanian Deadlift','Hamstring',3,'8-10',90),_woWarm('Barbell Row','Sırt','10',3,'8-10',90),_woEx('Hanging Leg Raise','Karın',3,'12',60)]},
+      {name:'OHP Günü',type:'full',day:'Cuma',warmup:null,exercises:[_woWarm('Overhead Press','Omuz','10',3,'5,5,5+',180),_woWarm('Chin-Up','Sırt · Biceps','8',3,'AMRAP',90),_woWarm('Lateral Raise','Omuz','15',3,'12-15',60),_woWarm('Barbell Curl','Biceps','10',3,'8-10',60)]},
       {name:'Dinlenme',type:'rest',day:'Cumartesi',warmup:null,exercises:[]},
       {name:'Dinlenme',type:'rest',day:'Pazar',warmup:null,exercises:[]},
     ]},
   {id:'texas', name:'Texas Method', days:3, tagline:'Orta seviye kuvvet programı: hacim günü, hafif gün, yoğunluk (PR) günü.',
     schedule:[
-      {name:'Hacim Günü',type:'full',day:'Pazartesi',warmup:null,exercises:[_woEx('Back Squat','Quad · Glute',5,'5',150),_woEx('Bench Press','Göğüs',5,'5',150),_woEx('Barbell Row','Sırt',5,'5',120)]},
+      {name:'Hacim Günü',type:'full',day:'Pazartesi',warmup:null,exercises:[_woWarm('Back Squat','Quad · Glute','8',5,'5',150),_woWarm('Bench Press','Göğüs','8',5,'5',150),_woWarm('Barbell Row','Sırt','8',5,'5',120)]},
       {name:'Dinlenme',type:'rest',day:'Salı',warmup:null,exercises:[]},
-      {name:'Hafif Gün',type:'full',day:'Çarşamba',warmup:null,exercises:[_woEx('Back Squat (Hafif)','Quad · Glute',2,'5',120),_woEx('Overhead Press','Omuz',3,'5',120),_woEx('Chin-Up','Sırt · Biceps',3,'AMRAP',90)]},
+      {name:'Hafif Gün',type:'full',day:'Çarşamba',warmup:null,exercises:[_woWarm('Back Squat (Hafif)','Quad · Glute','8',2,'5',120),_woWarm('Overhead Press','Omuz','8',3,'5',120),_woWarm('Chin-Up','Sırt · Biceps','8',3,'AMRAP',90)]},
       {name:'Dinlenme',type:'rest',day:'Perşembe',warmup:null,exercises:[]},
-      {name:'Yoğunluk Günü (PR)',type:'full',day:'Cuma',warmup:null,exercises:[_woEx('Back Squat (Rekor)','Quad · Glute',1,'5',240),_woEx('Bench Press (Rekor)','Göğüs',1,'5',240),_woEx('Deadlift (Rekor)','Hamstring · Sırt',1,'5',240)]},
+      {name:'Yoğunluk Günü (PR)',type:'full',day:'Cuma',warmup:null,exercises:[_woWarm('Back Squat (Rekor)','Quad · Glute','8',1,'5',240),_woWarm('Bench Press (Rekor)','Göğüs','8',1,'5',240),_woWarm('Deadlift (Rekor)','Hamstring · Sırt','8',1,'5',240)]},
       {name:'Dinlenme',type:'rest',day:'Cumartesi',warmup:null,exercises:[]},
       {name:'Dinlenme',type:'rest',day:'Pazar',warmup:null,exercises:[]},
     ]},
   {id:'starting_strength', name:'Starting Strength', days:3, tagline:'Yeni başlayanlar için en bilinen kuvvet programı — A/B rotasyonu.',
     schedule:[
-      {name:'Antrenman A',type:'full',day:'Pazartesi',warmup:null,exercises:[_woEx('Back Squat','Quad · Glute',3,'5',150),_woEx('Bench Press','Göğüs',3,'5',150),_woEx('Deadlift','Hamstring · Sırt',1,'5',180)]},
+      {name:'Antrenman A',type:'full',day:'Pazartesi',warmup:null,exercises:[_woWarm('Back Squat','Quad · Glute','8',3,'5',150),_woWarm('Bench Press','Göğüs','8',3,'5',150),_woWarm('Deadlift','Hamstring · Sırt','8',1,'5',180)]},
       {name:'Dinlenme',type:'rest',day:'Salı',warmup:null,exercises:[]},
-      {name:'Antrenman B',type:'full',day:'Çarşamba',warmup:null,exercises:[_woEx('Back Squat','Quad · Glute',3,'5',150),_woEx('Overhead Press','Omuz',3,'5',150),_woEx('Barbell Row','Sırt',3,'5',120)]},
+      {name:'Antrenman B',type:'full',day:'Çarşamba',warmup:null,exercises:[_woWarm('Back Squat','Quad · Glute','8',3,'5',150),_woWarm('Overhead Press','Omuz','8',3,'5',150),_woWarm('Barbell Row','Sırt','8',3,'5',120)]},
       {name:'Dinlenme',type:'rest',day:'Perşembe',warmup:null,exercises:[]},
-      {name:'Antrenman A',type:'full',day:'Cuma',warmup:null,exercises:[_woEx('Back Squat','Quad · Glute',3,'5',150),_woEx('Bench Press','Göğüs',3,'5',150),_woEx('Deadlift','Hamstring · Sırt',1,'5',180)]},
+      {name:'Antrenman A',type:'full',day:'Cuma',warmup:null,exercises:[_woWarm('Back Squat','Quad · Glute','8',3,'5',150),_woWarm('Bench Press','Göğüs','8',3,'5',150),_woWarm('Deadlift','Hamstring · Sırt','8',1,'5',180)]},
       {name:'Dinlenme',type:'rest',day:'Cumartesi',warmup:null,exercises:[]},
       {name:'Dinlenme',type:'rest',day:'Pazar',warmup:null,exercises:[]},
     ]},
@@ -6440,11 +6521,11 @@ const POPULAR_SPLITS = [
     ]},
   {id:'upper_focus_ppl', name:'Upper Focus PPL', days:4, tagline:'4 günlük program — Push/Pull/Legs + ekstra Upper günüyle üst vücut ağırlıklı hacim.',
     schedule:[
-      {name:'Push A',type:'full',day:'Pazartesi',warmup:null,exercises:[_woEx('Bench Press','Göğüs',4,'10-12',120),_woEx('Overhead Press','Omuz',4,'10-12',90),_woEx('Incline DB Press','Göğüs',3,'10-12',90),_woEx('Cable Fly','Göğüs',3,'12-15',60),_woEx('DB Lateral Raise','Omuz',3,'12-15',60),_woEx('Overhead Triceps Extension','Triceps',4,'10-12',90),_woEx('Cable Pushdown','Triceps',3,'12-15',60)]},
-      {name:'Pull A',type:'full',day:'Salı',warmup:null,exercises:[_woEx('Pull-Up','Sırt',4,'10-12',120),_woEx('Barbell Row','Sırt',4,'10-12',90),_woEx('Lat Pulldown','Sırt',3,'12-15',90),_woEx('Face Pull','Omuz (Arka)',4,'15-20',60),_woEx('Bayesian Cable Curl','Biceps',3,'10-12',60),_woEx('Incline DB Curl','Biceps',3,'10-12',60),_woEx('Preacher Curl','Biceps',3,'10-12',60)]},
-      {name:'Legs',type:'full',day:'Çarşamba',warmup:null,exercises:[_woEx('Barbell Squat','Quad',4,'6-8',150),_woEx('Hack Squat','Quad',4,'10-12',90),_woEx('Stiff Leg Deadlift','Hamstring',4,'6-8',120),_woEx('Hip Thrust','Glute',6,'10-12',90),_woEx('Lying Leg Curl','Hamstring',4,'10-12',60),_woEx('Straight Leg Calf Raise','Baldır',4,'15-20',45)]},
+      {name:'Push A',type:'full',day:'Pazartesi',warmup:null,exercises:[_woWarm('Bench Press','Göğüs','12',4,'10-12',120),_woWarm('Overhead Press','Omuz','12',4,'10-12',90),_woWarm('Incline DB Press','Göğüs','12',3,'10-12',90),_woEx('Cable Fly','Göğüs',3,'12-15',60),_woWarm('DB Lateral Raise','Omuz','15',3,'12-15',60),_woWarm('Overhead Triceps Extension','Triceps','12',4,'10-12',90),_woEx('Cable Pushdown','Triceps',3,'12-15',60)]},
+      {name:'Pull A',type:'full',day:'Salı',warmup:null,exercises:[_woWarm('Pull-Up','Sırt','12',4,'10-12',120),_woEx('Barbell Row','Sırt',4,'10-12',90),_woEx('Lat Pulldown','Sırt',3,'12-15',90),_woWarm('Face Pull','Omuz (Arka)','15',4,'15-20',60),_woWarm('Bayesian Cable Curl','Biceps','12',3,'10-12',60),_woEx('Incline DB Curl','Biceps',3,'10-12',60),_woEx('Preacher Curl','Biceps',3,'10-12',60)]},
+      {name:'Legs',type:'full',day:'Çarşamba',warmup:null,exercises:[_woWarm('Barbell Squat','Quad','10',4,'6-8',150),_woEx('Hack Squat','Quad',4,'10-12',90),_woWarm('Stiff Leg Deadlift','Hamstring','10',4,'6-8',120),_woWarm('Hip Thrust','Glute','12',6,'10-12',90),_woWarm('Lying Leg Curl','Hamstring','12',4,'10-12',60),_woWarm('Straight Leg Calf Raise','Baldır','15',4,'15-20',45)]},
       {name:'Dinlenme',type:'rest',day:'Perşembe',warmup:null,exercises:[]},
-      {name:'Upper B',type:'full',day:'Cuma',warmup:null,exercises:[_woEx('Close Grip Bench Press','Triceps',5,'10-12',90),_woEx('Chest Supported Row','Sırt',3,'10-12',90),_woEx('Incline DB Press','Göğüs',3,'10-12',90),_woEx('DB Shoulder Press','Omuz',3,'10-12',90),_woEx('Cable Lateral Raise','Omuz',3,'15-20',60),_woEx('Rear Delt Fly','Omuz (Arka)',3,'15',60),_woEx('EZ Bar Curl','Biceps',3,'10-12',60),_woEx('Hammer Curl','Brachialis',3,'10-12',60),_woEx('Wrist Roller','Önkol',3,'2dk',60)]},
+      {name:'Upper B',type:'full',day:'Cuma',warmup:null,exercises:[_woWarm('Close Grip Bench Press','Triceps','12',5,'10-12',90),_woWarm('Chest Supported Row','Sırt','12',3,'10-12',90),_woWarm('Incline DB Press','Göğüs','12',3,'10-12',90),_woWarm('DB Shoulder Press','Omuz','12',3,'10-12',90),_woEx('Cable Lateral Raise','Omuz',3,'15-20',60),_woEx('Rear Delt Fly','Omuz (Arka)',3,'15',60),_woWarm('EZ Bar Curl','Biceps','12',3,'10-12',60),_woWarm('Hammer Curl','Brachialis','12',3,'10-12',60),_woEx('Wrist Roller','Önkol',3,'2dk',60)]},
       {name:'Dinlenme',type:'rest',day:'Cumartesi',warmup:null,exercises:[]},
       {name:'Dinlenme',type:'rest',day:'Pazar',warmup:null,exercises:[]},
     ]},
@@ -9501,7 +9582,10 @@ async function computeWeeklyCheckinData(offset){
   const latestThisWeek = weekWeightLogs[0]?.weight!=null ? parseFloat(weekWeightLogs[0].weight) : null;
   const latestLastWeek = lastWeekLogs[0]?.weight!=null ? parseFloat(lastWeekLogs[0].weight) : null;
   const weightChange = (latestThisWeek!=null && latestLastWeek!=null) ? Math.round((latestThisWeek-latestLastWeek)*10)/10 : null;
-  const trend = computeWeightTrend([...weightRows].reverse().map(w=>({date:w.date,weight:w.weight})));
+  // Trend SADECE son 3 haftaya göre (recentWeightLogsForTrend) - uzun bir
+  // düz dönem + yakın zamandaki gerçek değişim karışınca, "hedef tahmini"
+  // gerçekte yakınken aylarca uzak çıkabiliyordu (bkz. fonksiyonun tanımı).
+  const trend = computeWeightTrend(recentWeightLogsForTrend([...weightRows].reverse().map(w=>({date:w.date,weight:w.weight}))));
   const goalInput = p ? effectiveGoalProjectionInput(p) : null;
   let goalVerdict = null, kgLeft = null;
   if(goalInput && goalInput.targetWeight!=null){
