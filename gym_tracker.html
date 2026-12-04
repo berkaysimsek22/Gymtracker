@@ -734,6 +734,7 @@ button:active{transform:scale(.97)}
     <div class="pr-section" style="margin-top:14px"><h3>Favori PR</h3><div id="favoritePrCard"></div></div>
     <div class="pr-section" style="margin-top:14px"><h3>💊 Takviye Takibi</h3><div id="suppStreakList"></div></div>
     <div class="pr-section" style="margin-top:14px"><h3>Egzersiz Bazlı Ortalama RIR</h3><div id="rirStatsList"></div></div>
+    <div id="statsResetCard" style="margin:14px 16px 20px"></div>
   </div>
 
   <div class="screen" id="screen-nutrition">
@@ -5472,6 +5473,48 @@ async function renderStats(){
     else if(avg<=0.5){hint='⚠️ Ağırlığı düşür veya dinlen';hintColor='var(--danger)';}
     return `<div class="pr-item"><div class="pr-ex">${n}</div><div class="pr-v" style="font-size:15px">${avgR}</div><div class="pr-d" style="color:${hintColor}">${hint}</div></div>`;
   }).join(''):'<div class="empty-state">Henüz RIR verisi yok.</div>';
+  renderStatsResetCard();
+}
+
+// workout_sets satirlari (day_index,exercise_index) ile tutuldugu icin,
+// split/hareket degisince ESKI bir hareketin agirligi o slota gelen YENI
+// hareketin PR'iymis gibi gorunebiliyor (exercise_name sutunu NULL'sa -
+// migration oncesi veya hic calistirilmamissa - bu uyusmazlik tespit
+// edilemiyor, bkz. isWorkoutSetRowStale). Kullanicinin bunlari TEK TEK elle
+// duzeltmesi yerine, tum antrenman GECMISINI (set_history + workout_sets +
+// session_logs) sifirlayip sifirdan baslamasina izin veriyor - beslenme/
+// kilo/program BU işlemden ETKİLENMEZ, sadece antrenman/PR/rekor verisi silinir.
+function renderStatsResetCard(){
+  const el = document.getElementById('statsResetCard');
+  const p = activeProfile();
+  if(!el || !p) return;
+  el.innerHTML = `<div class="prof-section" style="border-color:rgba(255,92,56,.25)">
+    <h3 style="color:var(--acc2)">⚠️ Antrenman Geçmişini Sıfırla</h3>
+    <p style="font-size:11px;color:var(--muted);margin-bottom:10px;line-height:1.5">Tüm set/PR/antrenman geçmişini (bu sayfadaki her şey: rekorlar, toplam antrenman/set sayısı, kas yoğunluğu geçmişi) kalıcı olarak siler - yanlış görünen eski kayıtları (hareket değişince eski ağırlığın yeni harekete sızması gibi) temizlemenin tek yolu bu. Beslenme, kilo takibi ve programın ETKİLENMEZ. Bu işlem geri alınamaz.</p>
+    <button class="btn btn-danger" style="width:100%" onclick="resetWorkoutStats()">🗑 Antrenman Geçmişini Sıfırla</button>
+  </div>`;
+}
+async function resetWorkoutStats(){
+  const p = activeProfile();
+  const uid = p?.id;
+  if(!uid) return;
+  if(!confirm(`"${p.name||'Bu kullanıcı'}" için TÜM antrenman geçmişi (set kayıtları, kişisel rekorlar, tamamlanan antrenman sayısı) kalıcı olarak silinecek. Beslenme ve kilo takibi etkilenmez.\n\nDevam edilsin mi?`)) return;
+  if(!confirm('Son onay: bu işlem geri alınamaz. Emin misin?')) return;
+  try{
+    await sb.from('workout_sets').delete().eq('user_id', uid);
+    await sb.from('set_history').delete().eq('user_id', uid);
+    await sb.from('session_logs').delete().eq('user_id', uid);
+  }catch(e){ console.error('resetWorkoutStats error:', e); alert('Sıfırlama sırasında bir hata oluştu, tekrar dene.'); return; }
+  Object.keys(setCache).forEach(k=>{ if(k.startsWith(uid+'_')) delete setCache[k]; });
+  sessionCache = [];
+  await renderStats();
+  renderWeekGrid();
+  renderDayContent(curDay);
+  const t=document.createElement('div');
+  t.style.cssText='position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid rgba(52,211,153,.3);border-radius:12px;padding:12px 20px;z-index:10000;font-size:13px;color:#34d399';
+  t.textContent = 'Antrenman geçmişi sıfırlandı ✓';
+  document.body.appendChild(t);
+  setTimeout(()=>t.remove(),3000);
 }
 
 // ── NUTRITION ──
