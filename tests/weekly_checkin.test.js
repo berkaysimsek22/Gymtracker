@@ -230,6 +230,7 @@ console.log('== computeWeeklyCheckinData (entegrasyon) ==');
     extractFunction('checkinWeekBounds'),
     extractFunction('checkinWeekDayStrs'),
     extractFunction('computeWeightTrend'),
+    extractFunction('recentWeightLogsForTrend'),
     extractFunction('projectGoalDate'),
     extractFunction('idealDailyKgRateFromProgram'),
     extractFunction('computeTrendAccuracyPct'),

@@ -223,5 +223,70 @@ test('ne sihirbaz ne de hedef kilo varsa null döner (panel hiç gösterilmez)',
   assert.strictEqual(effectiveGoalProjectionInput(null), null);
 });
 
+console.log('== recentWeightLogsForTrend (BUG: aylarca süren düz dönem trend/hedef tahminini gerçek dışı uzağa düşürüyordu) ==');
+{
+  // new Date() (argümansız) çağrısı test içinde SABİT bir "bugün"e göre
+  // çalışsın diye, Date gerçek sınıfı saran ve argümansız çağrıldığında
+  // sabit tarih döndüren bir alt sınıf "Date" parametresi olarak geçiliyor
+  // (localStorage/sb gibi diğer bağımlılıkları parametre olarak geçme
+  // yöntemiyle AYNI).
+  function makeFixedDateClass(fixedISO) {
+    return class FixedDate extends Date {
+      constructor(...args) { if (args.length === 0) super(fixedISO); else super(...args); }
+    };
+  }
+  const parts2 = extractFunction('recentWeightLogsForTrend');
+  function run(fixedISO) {
+    const factory = new Function('Date', parts2 + '\nreturn recentWeightLogsForTrend;');
+    return factory(makeFixedDateClass(fixedISO));
+  }
+  const recentWeightLogsForTrend = run('2026-12-04T12:00:00');
+
+  test('son 21 günün İÇİNDEKİ kayıtlar tutulur, DIŞINDAKİLER (ör. aylar önceki düz dönem) elenir', () => {
+    const logs = [
+      { date: '2026-06-11', weight: 76.6 }, // ~6 ay önce - elenmeli
+      { date: '2026-10-08', weight: 76.6 }, // ~2 ay önce - elenmeli
+      { date: '2026-11-20', weight: 77.5 }, // 14 gün önce - kalmalı
+      { date: '2026-12-02', weight: 79.0 }, // 2 gün önce - kalmalı
+      { date: '2026-12-04', weight: 79.2 }, // bugün - kalmalı
+    ];
+    const recent = recentWeightLogsForTrend(logs);
+    assert.deepStrictEqual(recent.map(l => l.date), ['2026-11-20', '2026-12-02', '2026-12-04']);
+  });
+
+  test('son 21 günde 2\'den AZ kayıt varsa (ör. ayda bir tartılan biri), TÜM kayıtlara düşülür - tahmin tamamen kaybolmasın', () => {
+    const logs = [
+      { date: '2026-06-11', weight: 76.6 },
+      { date: '2026-10-08', weight: 77.0 },
+      { date: '2026-12-04', weight: 79.2 }, // son 21 günde TEK başına
+    ];
+    const recent = recentWeightLogsForTrend(logs);
+    assert.strictEqual(recent.length, 3, 'yetersiz güncel veri varken tüm geçmişe düşülmeli');
+  });
+
+  test('2\'den az kayıt (0 veya 1) hiç filtrelenmeden olduğu gibi döner, hata fırlatmaz', () => {
+    assert.deepStrictEqual(recentWeightLogsForTrend([]), []);
+    const single = [{ date: '2026-12-04', weight: 79 }];
+    assert.deepStrictEqual(recentWeightLogsForTrend(single), single);
+  });
+
+  test('BUG SENARYOSU: uzun düz dönem + son 3 haftada hızlı artış - filtrelenince trend GERÇEK güncel hıza çok daha yakın çıkar', () => {
+    const allLogs = [
+      { date: '2026-06-11', weight: 76.6 },
+      { date: '2026-08-10', weight: 76.6 },
+      { date: '2026-10-08', weight: 76.6 }, // aylarca aynı kilo (düz dönem)
+      { date: '2026-11-20', weight: 77.5 },
+      { date: '2026-11-27', weight: 78.3 },
+      { date: '2026-12-04', weight: 79.2 }, // son 3 haftada hızlı artış
+    ];
+    const fullTrendSlope = computeWeightTrend(allLogs).slopePerDay;
+    const recentTrendSlope = computeWeightTrend(recentWeightLogsForTrend(allLogs)).slopePerDay;
+    // Son 3 haftaya daraltılan trend, TÜM geçmişe göre hesaplanandan
+    // belirgin şekilde daha HIZLI (daha büyük eğim) olmalı - düz dönemin
+    // sulandırma etkisi ortadan kalkmalı.
+    assert.ok(recentTrendSlope > fullTrendSlope * 2, `son-3-hafta eğimi (${recentTrendSlope}) tüm-geçmiş eğiminden (${fullTrendSlope}) belirgin şekilde büyük olmalı`);
+  });
+}
+
 console.log(`\n${passed} geçti, ${failed} başarısız.`);
 if (failed > 0) process.exit(1);

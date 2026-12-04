@@ -2115,8 +2115,9 @@ async function renderDashWeightTrend(){
   const deltaTxt = delta===0 ? '±0 kg' : `${delta>0?'+':''}${delta} kg`;
   // Hedef tahmini: İstatistik sekmesindeki kilo grafiğiyle AYNI mekanizma
   // (computeWeightTrend/effectiveGoalProjectionInput/projectGoalDate) - son
-  // 7 ölçümden çıkan trend, program yoksa standart hıza düşüyor.
-  const trend = computeWeightTrend(points.map(pt=>({date:pt.date, weight:pt.weight})));
+  // 7 ölçümden, ama trend SADECE son 3 haftaya (recentWeightLogsForTrend)
+  // göre hesaplanıyor, program yoksa standart hıza düşüyor.
+  const trend = computeWeightTrend(recentWeightLogsForTrend(points.map(pt=>({date:pt.date, weight:pt.weight}))));
   const program = effectiveGoalProjectionInput(p);
   let goalHtml = '';
   if(program && program.targetWeight!=null && program.direction && program.direction!=='maintain'){
@@ -5134,6 +5135,23 @@ function computeWeightTrend(logs){
   const interceptKg = (sumY - slopePerDay*sumX)/n;
   return {slopePerDay, interceptKg, t0};
 }
+// computeWeightTrend'e verilmeden ÖNCE, logs'u SON N GÜNE (varsayılan 21 -
+// 3 hafta) daraltır. BUG: trend hesabı tüm geçmişe (ör. aylarca süren düz
+// bir dönem + yakın zamandaki asıl değişim) göre yapılınca, uzun düz dönem
+// eğimi suluyor ve "hedef tahmini" gerçekte çok yakınken aylarca uzak
+// çıkıyordu (ör. hedefe 0.8kg kalmışken tahmin 7 ay sonrasına düşüyordu) -
+// kullanıcı bunu fark edip bildirdi. Son 21 günde yeterli (>=2) kayıt
+// YOKSA (ör. ayda bir tartılan birisi) eski davranışa (TÜM kayıtlar)
+// düşülür - aksi halde seyrek tartılanlar için tahmin tamamen kaybolurdu.
+function recentWeightLogsForTrend(logs, days){
+  days = days || 21;
+  if(!logs || logs.length<2) return logs;
+  const cutoff = new Date();
+  cutoff.setHours(0,0,0,0);
+  cutoff.setDate(cutoff.getDate()-days);
+  const recent = logs.filter(l=>new Date(l.date) >= cutoff);
+  return recent.length>=2 ? recent : logs;
+}
 // trend: computeWeightTrend sonucu. Hedefe ulaşılacak tahmini Date'i
 // döner; trend yönü hedeften uzaklaşıyorsa ya da neredeyse düzse (sıfıra
 // çok yakın eğim) null döner - "mevcut trendle tahmin çıkarılamıyor" demek.
@@ -5231,8 +5249,11 @@ async function renderWeightChart(p){
 
   // Hedef tahmini: "Beslenme Programı" sihirbazı doldurulmuşsa onun gerçek
   // hızı, doldurulmamışsa (sadece "Hedef Kilo" alanı varsa) standart hız
-  // varsayılarak gösterilir - bkz. effectiveGoalProjectionInput.
-  const trend = computeWeightTrend(logs.map(l=>({date:l.date, weight:l.weight})));
+  // varsayılarak gösterilir - bkz. effectiveGoalProjectionInput. Trend
+  // SADECE son 3 haftaya göre hesaplanıyor (recentWeightLogsForTrend) -
+  // grafiğin kendisi tüm geçmişi gösterse de, projeksiyon güncel hıza
+  // göre yapılsın diye (bkz. fonksiyonun üstündeki yorum).
+  const trend = computeWeightTrend(recentWeightLogsForTrend(logs.map(l=>({date:l.date, weight:l.weight}))));
   const program = effectiveGoalProjectionInput(p);
   let projectionHtml = '';
   if(program && program.targetWeight!=null && program.direction && program.direction!=='maintain'){
@@ -9501,7 +9522,10 @@ async function computeWeeklyCheckinData(offset){
   const latestThisWeek = weekWeightLogs[0]?.weight!=null ? parseFloat(weekWeightLogs[0].weight) : null;
   const latestLastWeek = lastWeekLogs[0]?.weight!=null ? parseFloat(lastWeekLogs[0].weight) : null;
   const weightChange = (latestThisWeek!=null && latestLastWeek!=null) ? Math.round((latestThisWeek-latestLastWeek)*10)/10 : null;
-  const trend = computeWeightTrend([...weightRows].reverse().map(w=>({date:w.date,weight:w.weight})));
+  // Trend SADECE son 3 haftaya göre (recentWeightLogsForTrend) - uzun bir
+  // düz dönem + yakın zamandaki gerçek değişim karışınca, "hedef tahmini"
+  // gerçekte yakınken aylarca uzak çıkabiliyordu (bkz. fonksiyonun tanımı).
+  const trend = computeWeightTrend(recentWeightLogsForTrend([...weightRows].reverse().map(w=>({date:w.date,weight:w.weight}))));
   const goalInput = p ? effectiveGoalProjectionInput(p) : null;
   let goalVerdict = null, kgLeft = null;
   if(goalInput && goalInput.targetWeight!=null){
