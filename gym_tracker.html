@@ -3870,7 +3870,7 @@ function buildExCard(ex, di, ei, prevSets) {
     const prevHintHtml = prev ? `<div class="prev-hint" style="grid-column:2/4;font-size:10px;color:var(--text-muted);margin-top:-2px">Önceki: ${prev.weight}kg${prev.reps?` × ${prev.reps}`:''}</div>` : '';
     setRows += `<div class="set-row${isDone?' sdone':''}${isWarmup?' warmup-row':''}" id="sr_${k}">
       <div class="snum">${s+1}${rirBadgeHtml}</div>
-      <input class="sinput" type="number" step="0.5" min="0" inputmode="decimal" placeholder="${sd.weight||prevWeightTxt||'kg'}" value="${sd.weight||''}" id="sw_${k}" oninput="qSave('${uid}',${di},${ei},${s},'weight',this.value)">
+      <input class="sinput" type="text" inputmode="decimal" placeholder="${sd.weight||prevWeightTxt||'kg'}" value="${sd.weight||''}" id="sw_${k}" oninput="qSave('${uid}',${di},${ei},${s},'weight',this.value)">
       <input class="sinput" type="text" inputmode="numeric" pattern="[0-9]*" placeholder="${sd.reps||(prev?prev.reps:'')||repTarget}" value="${sd.reps||''}" id="sr2_${k}" oninput="qSave('${uid}',${di},${ei},${s},'reps',this.value)">
       <button class="chk-btn${isDone?' chk':''}" id="cb_${k}" onclick="toggleSet('${uid}',${di},${ei},${s},${ex.restSec})">${isDone?"✓":"☐"}</button>
       ${prevHintHtml}
@@ -3965,8 +3965,24 @@ async function copyExerciseInfo(di, ei, btnEl){
   if(!ok) alert('Kopyalanamadı, tarayıcı izin vermiyor olabilir.');
 }
 
+// Türkçe/mobil klavyelerde ondalık ayracı genelde virgül ("82,5") - ağırlık
+// alanı eskiden type="number" idi ve HTML5'in "geçerli kayan nokta sayısı"
+// kuralı virgülü KABUL ETMEZ: tarayıcı böyle bir değeri SESSİZCE ""'e
+// sıfırlıyordu (input.value okununca). Bu da "kg girip tıklayınca
+// kaydetmeme" şikayetinin asıl sebebiydi - weight hiç setCache'e girmiyordu,
+// hata da fırlatılmadığı için fark edilmiyordu. Artık alan type="text" ve
+// virgülü burada kendimiz noktaya çevirip ayrıştırıyoruz.
+function parseWeightStr(v){
+  if(v==null) return null;
+  const s = String(v).trim().replace(',', '.');
+  if(!s) return null;
+  const n = parseFloat(s);
+  return isNaN(n) ? null : n;
+}
+
 function qSave(uid,di,ei,si,field,val){
   if(si===-1){setCache['exn_'+uid+'_'+di+'_'+ei]=val;return;}
+  if(field==='weight'){ saveSet(uid,di,ei,si,{weight:parseWeightStr(val)}); return; }
   saveSet(uid,di,ei,si,{[field]:val});
 }
 
@@ -4184,7 +4200,8 @@ async function toggleSet(uid,di,ei,si,rs){
   if(!setCache[k])setCache[k]={};
   const sw=document.getElementById('sw_'+k),sr=document.getElementById('sr2_'+k);
   const fields={};
-  if(sw&&sw.value)fields.weight=parseFloat(sw.value);
+  const wv=parseWeightStr(sw?.value);
+  if(wv!=null)fields.weight=wv;
   if(sr&&sr.value)fields.reps=sr.value;
   const newDone=!setCache[k].done;
   fields.done=newDone;
