@@ -358,5 +358,44 @@ test('EXERCISE_DB\'deki TÜM hareketler için, EXERCISE_DB\'nin kendi muscle eti
   assert.deepStrictEqual(problems, []);
 });
 
+console.log('== BUG: "Kas Grubu Bazlı Oluştur" ve ilgili ekranlar İKİNCİL kası da TAM kredi ile sayıyordu (naif computeMuscleSets) ==');
+{
+  // Kullanıcının bildirdiği senaryo: Pull-Up hem Sırt'a (lat, primary) HEM
+  // Biceps'e (secondary) TAM set sayısıyla kredi veriyordu (ör. 4 set -> 4
+  // set Sırt + 4 set Biceps), "Etkili Hacim" panelinde zaten ayırdığımız
+  // primary(direkt)/secondary(dolaylı, %50 katsayılı) ayrımı burada hiç
+  // uygulanmıyordu. computeMuscleSets (naif, classifyExerciseMuscles bazlı)
+  // artık TAMAMEN KALDIRILDI - renderMuscleFirstBuilder/openMuscleGroup
+  // ModalForDayDetail/renderMiniMuscleVolumeHtml/renderProgramMuscleAnalysis
+  // hepsi artık computePlannedEffectiveMuscleVolume kullanıyor.
+  test('computeMuscleSets kaynak kodundan TAMAMEN kaldırıldı (artık tanımlı değil)', () => {
+    assert.ok(!/function computeMuscleSets\(/.test(src), 'computeMuscleSets hâlâ tanımlıysa eski naif sistem kalmış demektir');
+  });
+  test('4 ekran fonksiyonu da artık computePlannedEffectiveMuscleVolume kullanıyor (computeMuscleSets DEĞİL)', () => {
+    ['renderMuscleFirstBuilder', 'openMuscleGroupModalForDayDetail', 'renderMiniMuscleVolumeHtml', 'renderProgramMuscleAnalysis'].forEach(fnName => {
+      const marker = 'function ' + fnName + '(';
+      const idx = src.indexOf(marker);
+      assert.ok(idx !== -1, fnName + ' bulunamadı');
+      const body = extractFunction(fnName);
+      assert.ok(body.includes('computePlannedEffectiveMuscleVolume'), fnName + ' artık computePlannedEffectiveMuscleVolume kullanmalı');
+      assert.ok(!body.includes('computeMuscleSets('), fnName + ' artık naif computeMuscleSets\'i ÇAĞIRMAMALI');
+    });
+  });
+
+  test('DÜZELTME: Pull-Up (4 set) artık Sırt\'a 4 TAM (direct), Biceps\'e sadece 2 (indirect ×0.5) kredi veriyor - ikisi de 4 DEĞİL', () => {
+    const schedule = [{
+      name: 'Pull', type: 'full', day: 'Pazartesi', exercises: [
+        { name: 'Pull Up', muscle: 'Sırt · Lat', sets: 4, reps: '6-10', restSec: 90 },
+      ],
+    }];
+    const r = computePlannedEffectiveMuscleVolume(schedule, 0.5);
+    assert.strictEqual(r.lat.direct, 4, 'Sırt (lat) primary olarak TAM 4 set almalı');
+    assert.strictEqual(r.lat.effective, 4);
+    assert.strictEqual(r.biceps.direct, 0, 'Biceps primary DEĞİL, direct 0 olmalı');
+    assert.strictEqual(r.biceps.indirect, 4, 'Biceps secondary olarak 4 "dolaylı" set almalı (katsayı UYGULANMADAN ÖNCEKİ ham sayı)');
+    assert.strictEqual(r.biceps.effective, 2, 'Biceps EFEKTİF set sayısı 4 değil 2 olmalı (4 × 0.5 katsayı) - eski bug burada 4 gösteriyordu');
+  });
+}
+
 console.log(`\n${passed} geçti, ${failed} başarısız.`);
 if (failed > 0) process.exit(1);
