@@ -6887,26 +6887,47 @@ function exercisesForMuscleGroup(groupId){
   list.sort((a,b)=>rank(a.tier)-rank(b.tier));
   return list;
 }
+// _woSchedule'daki TÜM günlerde hangi hareketlerin (isim normalize edilerek)
+// hangi günlere, kaç set olarak eklenmiş olduğunu toplar - openMuscleExercisePicker
+// bunu kullanıcı "bunu eklemiş miydim?" diye hatırlamak zorunda kalmasın diye
+// listede her hareketin yanında gösteriyor.
+function scheduledExerciseInfo(){
+  const info = {};
+  (_woSchedule||[]).forEach(day=>{
+    (day.exercises||[]).forEach(ex=>{
+      const n = normalizeExName(ex.name);
+      if(!info[n]) info[n] = [];
+      info[n].push({day: day.day || day.name, sets: ex.sets});
+    });
+  });
+  return info;
+}
 function openMuscleExercisePicker(groupId){
   document.getElementById('mfExModal')?.remove();
   const g = ANALYSIS_MUSCLE_GROUPS.find(x=>x.id===groupId);
   if(!g) return;
   const list = exercisesForMuscleGroup(groupId);
   window._mfPickerList = list;
-  const rows = list.length ? list.map((ex,i)=>`
+  const scheduled = scheduledExerciseInfo();
+  const rows = list.length ? list.map((ex,i)=>{
+    const added = scheduled[normalizeExName(ex.name)];
+    const addedHtml = added ? `<div style="font-size:10px;color:#34d399;margin-top:3px">✓ Eklendi: ${added.map(a=>`${a.day} (${a.sets} set)`).join(', ')}</div>` : '';
+    return `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid rgba(255,255,255,.06)">
       <div style="display:flex;align-items:center;gap:10px;min-width:0">
         ${ex.tier?`<span style="flex-shrink:0;width:22px;height:22px;border-radius:6px;background:${EXERCISE_TIER_COLORS[ex.tier]};color:#141414;font-size:12px;font-weight:800;display:flex;align-items:center;justify-content:center">${ex.tier}</span>`:''}
         <div style="min-width:0">
           <div style="font-size:13px;font-weight:600">${ex.name}${ex._custom?' <span style="color:var(--acc);font-size:10px">· Senin</span>':''}</div>
           <div style="font-size:10px;color:var(--muted);margin-top:2px">${ex.muscle||''} · ${ex.sets||3}×${ex.reps||'10-12'}</div>
+          ${addedHtml}
         </div>
       </div>
       <div style="display:flex;flex-direction:column;gap:4px;flex-shrink:0">
         <button class="btn btn-outline btn-sm" style="padding:5px 10px;font-size:10px;white-space:nowrap" onclick="pickMuscleFirstExercise(${i},'standard')">Standart</button>
         <button class="btn btn-acc btn-sm" style="padding:5px 10px;font-size:10px;white-space:nowrap" onclick="pickMuscleFirstExercise(${i},'failure')">🔥 To Failure</button>
       </div>
-    </div>`).join('') : '<div class="empty-state">Bu kas grubu için hareket bulunamadı.</div>';
+    </div>`;
+  }).join('') : '<div class="empty-state">Bu kas grubu için hareket bulunamadı.</div>';
   const modal = document.createElement('div');
   modal.id = 'mfExModal';
   modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.85);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);z-index:800;display:flex;align-items:flex-end;justify-content:center';
