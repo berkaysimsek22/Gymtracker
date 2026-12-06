@@ -855,6 +855,11 @@ const sb = supabase.createClient(SUPA_URL, SUPA_KEY);
 
 // ── ADMIN EMAIL ──
 const ADMIN_EMAIL = 'berkaysimsek1@gmail.com'; // bunu kendi emailinle değiştir!
+// Uygulamada genel bir "coach" rolü/tablosu yok - tek admin (yukarıdaki
+// ADMIN_EMAIL) zaten her kullanıcıyı görebildiği için "koç" odur. Öğrenci
+// tarafında koçun adını göstermek için profiles tablosunu sorgulayamayız
+// (RLS: öğrenci sadece kendi satırını görür) - bu yüzden burada sabit.
+const COACH_NAME = 'Berkay'; // bunu kendi adınla değiştir!
 
 // ── DEFAULT PROGRAM ──
 const DEFAULT_PROGRAM = [
@@ -926,8 +931,12 @@ function activeProgram() {
 // activeProgram()'in tarih parametreli hali - haftalik grid'de weekOffset ile
 // gecmis/gelecek haftaya bakarken HER ZAMAN "bugunun" paritesini gostermek
 // yerine, gercekten o haftanin dogru A/B varyantini gostermek icin kullanilir.
-function programForDate(d) {
-  const uid = activeProfile()?.id;
+// uidOverride: Koç Paneli'nin (admin) bir öğrencinin haftalık raporunu
+// switchViewUser çağırıp (ekran yeniden çizimleri, cache temizliği vb. ağır
+// yan etkileri olan) tüm global "görüntülenen profil"i değiştirmeden
+// hesaplayabilmesi için - bkz. computeWeeklyCheckinData.
+function programForDate(d, uidOverride) {
+  const uid = uidOverride || activeProfile()?.id;
   if(!uid) return [];
   if(altPrograms[uid] && isAltWeek(d)) return altPrograms[uid];
   return programs[uid] || [];
@@ -1944,7 +1953,7 @@ async function renderDashboard(){
   renderDashMonthBadge();
   renderDashLastWorkout();
   renderDashRestSuggestion();
-  renderCheckinBanner();
+  await renderCheckinBanner();
   await Promise.all([
     renderDashTodayCard(),
     renderDashCalCard(),
@@ -9473,9 +9482,27 @@ function dismissCheckinBanner(){
   const el = document.getElementById('dashCheckinBanner');
   if(el) el.innerHTML='';
 }
-function renderCheckinBanner(){
+async function renderCheckinBanner(){
   const el = document.getElementById('dashCheckinBanner');
   if(!el) return;
+  // Koçtan (admin) yanıt geldiyse - AYRI bir "coach bildirimi" sistemi
+  // kurmak yerine mevcut dashboard banner alanı yeniden kullanılıyor.
+  // SADECE öğrenci tarafında: admin kendi profilinde de, bir öğrenciyi
+  // görüntülerken de bu bandı görmez (admin zaten koçun kendisi).
+  if(!isAdmin()){
+    const p = activeProfile();
+    if(p){
+      const {monday} = checkinWeekBounds(0);
+      const weekStart = checkinWeekDayStrs(monday)[0];
+      const row = await loadCurrentWeekCheckinRow(p.id, weekStart);
+      if(row && row.status==='responded'){
+        el.innerHTML = `<div style="background:rgba(52,211,153,.12);border:1px solid rgba(52,211,153,.3);border-radius:12px;padding:12px 14px;margin:10px 12px 0;display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer" onclick="openCheckinModal()">
+          <span style="font-size:12px;color:var(--text);font-weight:600">💬 Koçun bu haftaki check-in'ine yanıt verdi, görüntüle →</span>
+        </div>`;
+        return;
+      }
+    }
+  }
   if(!isCheckinDueToday()){ el.innerHTML=''; return; }
   let dismissed = null;
   try{ dismissed = localStorage.getItem('checkinBannerDismissed'); }catch(e){}
@@ -9496,12 +9523,16 @@ function renderCheckinBanner(){
 // ek olarak kilo/hedef-tahmini (dashboard'daki Kilo Trendi ile AYNI
 // computeWeightTrend/effectiveGoalProjectionInput/idealDailyKgRateFromProgram/
 // computeTrendAccuracyPct mekanizması) de ekler.
-async function computeWeeklyCheckinData(offset){
-  const p = activeProfile();
+// forProfile: Koç Paneli'nin (admin) BAŞKA bir öğrencinin raporunu
+// switchViewUser çağırmadan (o, viewingProfile'ı değiştirip ekranları
+// yeniden çizen ağır bir global geçiş) hesaplayabilmesi için - verilmezse
+// her zamanki gibi activeProfile() kullanılır, mevcut çağrı yeri etkilenmez.
+async function computeWeeklyCheckinData(offset, forProfile){
+  const p = forProfile || activeProfile();
   const uid = p?.id;
   const {monday, nextMonday} = checkinWeekBounds(offset||0);
   const dayStrs = checkinWeekDayStrs(monday);
-  const prog = (uid ? programForDate(monday) : []) || [];
+  const prog = (uid ? programForDate(monday, uid) : []) || [];
   const targetDays = prog.filter(d=>d.type!=='rest').length;
 
   let sessions = [], nutRows = [], weightRows = [];
@@ -9626,10 +9657,33 @@ function checkinRingSvg(pct, color){
     <circle cx="50" cy="50" r="${r}" fill="none" stroke="${colorHex}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${circumference}" stroke-dashoffset="${offset}" style="transition:stroke-dashoffset .6s ease"/>
   </svg>`;
 }
+// weekly_checkins'te bu kullanicinin BU HAFTAYA ait satirini bulur (varsa) -
+// saveCheckinRecord'daki AYNI "array sorgula, son elemani al" deseni
+// (.single() yerine - duplike satir varsa hata firlatmasin). Modal'i ikinci
+// kez acinca (ör. koc zaten yanitlamis, ogrenci guncelliyor) onceki
+// note/feedback/koc yaniti KAYBOLMASIN diye kullanilir.
+async function loadCurrentWeekCheckinRow(userId, weekStart){
+  if(!userId) return null;
+  try{
+    const {data, error} = await sb.from('weekly_checkins').select('*').eq('user_id', userId).eq('week_start', weekStart);
+    if(error) throw error;
+    return (data && data.length) ? data[data.length-1] : null;
+  }catch(e){ console.error('loadCurrentWeekCheckinRow error:', e); return null; }
+}
 let _checkinData = null;
+// Ogrencinin check-in formundaki "Bu hafta nasildi?" yanitlari - serbest
+// metin alanlari (biggestChallenge/improveNextWeek) da oninput ile BURAYA
+// yazilir (sadece kaydederken DOM'dan okumak yerine), cunku skala/evet-hayir
+// butonlarina tiklandiginda checkinFeedbackCard yeniden ciziliyor - state
+// burada tutulmazsa o ana kadar yazilmis metin kaybolurdu.
+let _checkinFeedback = {};
+let _checkinExistingRow = null;
 async function openCheckinModal(){
   document.getElementById('checkinModal')?.remove();
   _checkinData = await computeWeeklyCheckinData(0);
+  const p = activeProfile();
+  _checkinExistingRow = p ? await loadCurrentWeekCheckinRow(p.id, _checkinData.weekStart) : null;
+  _checkinFeedback = {...(_checkinExistingRow?.feedback || {})};
   const modal = document.createElement('div');
   modal.id = 'checkinModal';
   modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.88);z-index:9999;display:flex;align-items:flex-end;justify-content:center';
@@ -9638,6 +9692,47 @@ async function openCheckinModal(){
   document.body.appendChild(modal);
 }
 function closeCheckinModal(){ document.getElementById('checkinModal')?.remove(); }
+
+// ── Ogrenci geri bildirim formu (enerji/uyku/motivasyon/plan uyumu) ──
+function checkinScaleRowHtml(field, label, emojis){
+  const val = _checkinFeedback[field];
+  const btns = emojis.map((e,i)=>{
+    const lvl = i+1, active = val===lvl;
+    return `<button onclick="setCheckinFeedbackScale('${field}',${lvl})" style="flex:1;padding:8px 0;border-radius:8px;border:1px solid ${active?'var(--acc)':'var(--border)'};background:${active?'rgba(232,93,4,.18)':'var(--surface)'};font-size:18px;cursor:pointer;line-height:1">${e}</button>`;
+  }).join('');
+  return `<div style="margin-bottom:10px">
+    <div style="font-size:11px;color:var(--muted);margin-bottom:5px">${label}</div>
+    <div style="display:flex;gap:5px">${btns}</div>
+  </div>`;
+}
+function checkinBoolRowHtml(field, label){
+  const val = _checkinFeedback[field];
+  const mk = (v,txt) => `<button onclick="setCheckinFeedbackBool('${field}',${v})" style="flex:1;padding:8px 0;border-radius:8px;border:1px solid ${val===v?'var(--acc)':'var(--border)'};background:${val===v?'rgba(232,93,4,.18)':'var(--surface)'};font-size:12px;font-weight:600;cursor:pointer;color:${val===v?'var(--acc)':'var(--text)'}">${txt}</button>`;
+  return `<div style="margin-bottom:10px">
+    <div style="font-size:11px;color:var(--muted);margin-bottom:5px">${label}</div>
+    <div style="display:flex;gap:6px">${mk(true,'Evet ✓')}${mk(false,'Hayır ✕')}</div>
+  </div>`;
+}
+function checkinFeedbackCardInnerHtml(){
+  return `<h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:10px">✍️ Bu Hafta Nasıldı?</h3>
+    ${checkinScaleRowHtml('energy','Enerji',['😫','😕','😐','🙂','😄'])}
+    ${checkinScaleRowHtml('sleep','Uyku',['😫','😕','😐','🙂','😄'])}
+    ${checkinScaleRowHtml('motivation','Motivasyon',['😫','😕','😐','🙂','😄'])}
+    ${checkinBoolRowHtml('followedWorkout','Antrenman planına uydun mu?')}
+    ${checkinBoolRowHtml('followedNutrition','Beslenme planına uydun mu?')}
+    <div style="margin-top:4px"><label style="font-size:11px;color:var(--muted)">En büyük zorluk neydi?</label>
+      <input id="checkinChallengeInp" type="text" value="${_checkinFeedback.biggestChallenge||''}" oninput="_checkinFeedback.biggestChallenge=this.value" placeholder="ör: İş yoğunluğu, uyku düzeni..." style="width:100%;margin-top:4px;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 10px;color:var(--text);font-size:13px;outline:none;box-sizing:border-box">
+    </div>
+    <div style="margin-top:10px"><label style="font-size:11px;color:var(--muted)">Gelecek hafta ne geliştirmek istersin?</label>
+      <input id="checkinImproveInp" type="text" value="${_checkinFeedback.improveNextWeek||''}" oninput="_checkinFeedback.improveNextWeek=this.value" placeholder="ör: Daha fazla su içmek..." style="width:100%;margin-top:4px;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 10px;color:var(--text);font-size:13px;outline:none;box-sizing:border-box">
+    </div>`;
+}
+function setCheckinFeedbackScale(field, val){ _checkinFeedback[field]=val; renderCheckinFeedbackCard(); }
+function setCheckinFeedbackBool(field, val){ _checkinFeedback[field]=val; renderCheckinFeedbackCard(); }
+function renderCheckinFeedbackCard(){
+  const el = document.getElementById('checkinFeedbackCard');
+  if(el) el.innerHTML = checkinFeedbackCardInnerHtml();
+}
 function renderCheckinModalHtml(d){
   const w = d.workout, n = d.nutrition, wt = d.weight;
   const workoutColorHex = w.color==='green'?'#34d399':w.color==='yellow'?'#f7c948':'#ff5c38';
@@ -9646,6 +9741,15 @@ function renderCheckinModalHtml(d){
   const adherenceColor = n.adherencePct>=80?'#34d399':n.adherencePct>=50?'#f7c948':'#ff5c38';
   const weightArrow = wt.change==null ? '' : wt.change>0 ? '🔺' : wt.change<0 ? '🔻' : '➡️';
   const weightTxt = wt.change==null ? 'Bu hafta ölçüm yok' : `${wt.change>0?'+':''}${wt.change} kg`;
+  // Koç bu haftanın check-in'ine daha önce yanıt vermişse (coach_note/
+  // coach_target), öğrenci formu yeniden gönderirken bunu hep görsün -
+  // koç yanıtı, öğrenci güncelleme gönderince SİLİNMEZ (bkz. saveCheckinRecord).
+  const r = _checkinExistingRow;
+  const coachResponseHtml = (r && (r.coach_note || r.coach_target)) ? `<div style="background:rgba(232,93,4,.08);border:1px solid rgba(232,93,4,.25);border-radius:14px;padding:16px;margin-bottom:12px">
+      <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--acc);margin-bottom:8px">💬 Koçundan Yanıt</h3>
+      ${r.coach_note?`<div style="font-size:13px;color:var(--text);margin-bottom:8px;white-space:pre-wrap">${r.coach_note}</div>`:''}
+      ${r.coach_target?`<div style="font-size:12px;color:var(--text-muted)"><b style="color:var(--text)">🎯 Hedef:</b> ${r.coach_target}</div>`:''}
+    </div>` : '';
   return `<div style="background:var(--surface);width:100%;max-width:480px;max-height:92vh;border-radius:20px 20px 0 0;overflow-y:auto;padding:20px 16px 90px;position:relative">
     <button onclick="closeCheckinModal()" style="position:absolute;top:14px;right:14px;background:none;border:none;color:var(--text-muted);font-size:22px;cursor:pointer">✕</button>
     <h2 style="font-family:'Inter',sans-serif;font-weight:700;font-size:22px;margin-bottom:2px">Haftalık Özet 📊</h2>
@@ -9694,14 +9798,18 @@ function renderCheckinModalHtml(d){
       ${wt.kgLeft!=null?`<div style="font-size:11px;color:var(--text-muted)">Hedefe ${Math.abs(wt.kgLeft)} kg kaldı${wt.goalVerdict?' · '+wt.goalVerdict:''}</div>`:''}
     </div>
 
+    ${coachResponseHtml}
+
+    <div id="checkinFeedbackCard" style="background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:12px">${checkinFeedbackCardInnerHtml()}</div>
+
     <div style="background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:16px">
       <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:8px">📝 Bu haftayı nasıl değerlendirirsin?</h3>
-      <textarea id="checkinNoteInp" rows="3" placeholder="Yorumun, hissettiğin, planın..." style="width:100%;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-size:13px;outline:none;resize:none"></textarea>
+      <textarea id="checkinNoteInp" rows="3" placeholder="Yorumun, hissettiğin, planın..." style="width:100%;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-size:13px;outline:none;resize:none">${_checkinExistingRow?.note||''}</textarea>
     </div>
 
     <div style="position:fixed;bottom:0;left:0;right:0;max-width:480px;margin:0 auto;display:flex;gap:8px;padding:12px 16px;background:var(--surface);border-top:1px solid var(--border)">
       <button class="btn btn-outline" style="flex:1" onclick="shareCheckinSummary()">Paylaş 📤</button>
-      <button class="btn btn-acc" style="flex:1.4" onclick="saveCheckinFromModal()">Kaydet & Kapat</button>
+      <button class="btn btn-acc" style="flex:1.4" onclick="saveCheckinFromModal()">${isAdmin()?'Kaydet & Kapat':'Koça Gönder 📨'}</button>
     </div>
   </div>`;
 }
@@ -9731,15 +9839,20 @@ async function shareCheckinSummary(){
 // yoksa hata fırlatır - elle kontrol daha güvenli). Herhangi bir hata
 // (tablo yok, izin yok vb.) OLURSA localStorage 'weeklyCheckins' dizisine
 // düşülür, check-in asla sessizce kaybolmaz.
-async function saveCheckinRecord(userId, weekStart, record, note){
+// extraFields: ör. {status, requested_at, feedback} - ÖNEMLİ: buradan
+// coach_note/coach_target/responded_at ASLA gönderilmez, bu yüzden bir
+// öğrenci check-in'ini güncelleyip tekrar gönderdiğinde koçun önceki
+// yanıtı (varsa) hiç ezilmez/silinmez.
+async function saveCheckinRecord(userId, weekStart, record, note, extraFields){
+  const fields = {data: record, note, ...(extraFields||{})};
   try{
     const {data: existing, error: findErr} = await sb.from('weekly_checkins').select('id').eq('user_id', userId).eq('week_start', weekStart);
     if(findErr) throw findErr;
     if(existing && existing.length){
-      const {error} = await sb.from('weekly_checkins').update({data: record, note}).eq('id', existing[existing.length-1].id);
+      const {error} = await sb.from('weekly_checkins').update(fields).eq('id', existing[existing.length-1].id);
       if(error) throw error;
     } else {
-      const {error} = await sb.from('weekly_checkins').insert({user_id: userId, week_start: weekStart, data: record, note});
+      const {error} = await sb.from('weekly_checkins').insert({user_id: userId, week_start: weekStart, ...fields});
       if(error) throw error;
     }
   }catch(e){
@@ -9767,25 +9880,305 @@ async function saveCheckinFromModal(){
     avgProtein: d.nutrition.avgProtein, weightChange: d.weight.change,
     note, timestamp: new Date().toISOString(),
   };
-  await saveCheckinRecord(p.id, d.weekStart, record, note);
+  // Admin kendi check-in'ini yaparsa (nadir, kişisel kayıt) koç iş akışına
+  // hiç girmez. Diğer TÜM kullanıcılar için bu kaydetme aynı zamanda KOÇA
+  // (admin'e) gönderilen bir taleptir: status 'pending' olur - "aynı hafta
+  // için yinelenen talep" zaten diye bir sorun yok, çünkü bu AYNI satırı
+  // güncelliyor (unique(user_id,week_start)), yeni bir talep satırı değil.
+  const extra = {feedback: {..._checkinFeedback}};
+  if(!isAdmin()){ extra.status = 'pending'; extra.requested_at = new Date().toISOString(); }
+  await saveCheckinRecord(p.id, d.weekStart, record, note, extra);
   try{ localStorage.setItem('lastCheckin', new Date().toISOString()); }catch(e){ console.error('lastCheckin kaydedilemedi:', e); }
   closeCheckinModal();
   dismissCheckinBanner();
   const t=document.createElement('div');
   t.style.cssText='position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid rgba(52,211,153,.3);border-radius:12px;padding:12px 20px;z-index:10000;font-size:13px;color:#34d399';
-  t.textContent = 'Check-in kaydedildi! 🎉';
+  t.textContent = isAdmin() ? 'Check-in kaydedildi! 🎉' : 'Koça gönderildi! 📨';
   document.body.appendChild(t);
   setTimeout(()=>t.remove(),3000);
   renderCheckinCard(p);
+}
+
+// ── Koç inceleme aksiyonları (admin) ──
+// Panelde bir talebi ilk kez açınca 'pending' -> 'in_review' - koç gördü
+// ama henüz yanıtlamadı anlamında. Zaten 'responded'/'completed' ise
+// dokunmaz (geri "incelemede"ye düşürmesin).
+async function markCheckinInReview(rowId){
+  if(!rowId) return;
+  const {error} = await sb.from('weekly_checkins').update({status:'in_review'}).eq('id', rowId).eq('status','pending');
+  if(error) console.error('markCheckinInReview error:', error);
+}
+// Koçun not/hedef yazıp öğrenciye yanıt vermesi - status 'responded' olur.
+async function saveCoachReview(rowId, note, target){
+  if(!rowId) return false;
+  const {error} = await sb.from('weekly_checkins').update({
+    coach_note: note||null, coach_target: target||null,
+    status: 'responded', responded_at: new Date().toISOString(),
+  }).eq('id', rowId);
+  if(error){ console.error('saveCoachReview error:', error); return false; }
+  return true;
+}
+// Öğrenci koçun yanıtını görüp "Tamamla" dediğinde - status 'completed'.
+async function markCheckinCompleted(rowId){
+  if(!rowId) return false;
+  const {error} = await sb.from('weekly_checkins').update({status:'completed'}).eq('id', rowId);
+  if(error){ console.error('markCheckinCompleted error:', error); return false; }
+  return true;
+}
+async function ackCheckinResponse(rowId){
+  const ok = await markCheckinCompleted(rowId);
+  if(ok) renderCheckinCard(activeProfile());
+}
+
+const CHECKIN_STATUS_LABELS = {pending:'⏳ Beklemede', in_review:'👀 İncelemede', responded:'💬 Yanıtlandı', completed:'✅ Tamamlandı'};
+const CHECKIN_STATUS_COLORS = {pending:'#f7c948', in_review:'#60a5fa', responded:'#34d399', completed:'#8c8c8c'};
+function checkinStatusBadgeHtml(status){
+  if(!status || !CHECKIN_STATUS_LABELS[status]) return '';
+  const c = CHECKIN_STATUS_COLORS[status];
+  return `<span style="font-size:10px;padding:3px 9px;border-radius:999px;background:${c}22;color:${c};border:1px solid ${c}44;flex-shrink:0">${CHECKIN_STATUS_LABELS[status]}</span>`;
+}
+
+// ── KOÇ PANELİ (admin) ──
+// Genel bir coach_student tablosu yok (bkz. COACH_NAME yorumu) - "öğrenci
+// listesi" basitçe admin'in kendisi dışındaki tüm allProfiles'tır.
+function coachStudentProfiles(){
+  return allProfiles.filter(x => x.id !== currentProfile?.id);
+}
+let _coachDashFilter = 'all';
+let _coachDashWeekOffset = 0;
+let _coachDashDetail = null; // {userId, weekStart} - detay görünümündeyken dolu
+
+function showCoachDashboard(){
+  if(!isAdmin()) return;
+  _coachDashFilter = 'all';
+  _coachDashWeekOffset = 0;
+  _coachDashDetail = null;
+  renderCoachDashboardModal();
+}
+function closeCoachDashboard(){
+  document.getElementById('coachDashboardModal')?.remove();
+}
+function coachDashNav(dir){ _coachDashWeekOffset += dir; renderCoachDashboardModal(); }
+function setCoachDashFilter(f){ _coachDashFilter = f; renderCoachDashboardModal(); }
+function backToCoachDashList(){ _coachDashDetail = null; renderCoachDashboardModal(); }
+async function openCoachDetail(userId, weekStart){
+  _coachDashDetail = {userId, weekStart, offset:_coachDashWeekOffset};
+  // computeWeeklyCheckinData -> programForDate(monday, uid) bu öğrencinin
+  // programının programs[uid]'de yüklü olmasını gerektiriyor - admin bu
+  // öğrenciyi switchViewUser ile hiç açmamışsa henüz yüklenmemiş olabilir.
+  if(!programs[userId]) await loadProgramForUser(userId);
+  renderCoachDashboardModal();
+}
+async function renderCoachDashboardModal(){
+  let modal = document.getElementById('coachDashboardModal');
+  if(!modal){
+    modal = document.createElement('div');
+    modal.id = 'coachDashboardModal';
+    modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:9999;overflow-y:auto;padding:20px 16px 40px';
+    document.body.appendChild(modal);
+  }
+  modal.innerHTML = '<div style="text-align:center;color:var(--muted);font-size:12px;padding:40px 0">Yükleniyor...</div>';
+  modal.innerHTML = _coachDashDetail ? await renderCoachDetailHtml() : await renderCoachDashboardListHtml();
+}
+async function renderCoachDashboardListHtml(){
+  const {monday, nextMonday} = checkinWeekBounds(_coachDashWeekOffset);
+  const weekStart = localDateStr(monday);
+  const lastDay = new Date(nextMonday.getTime()-86400000);
+  const weekLabel = `${fmtShortDate(monday)} – ${fmtShortDate(lastDay)}`;
+  const students = coachStudentProfiles();
+  const ids = students.map(s=>s.id);
+  let rows = [];
+  if(ids.length){
+    const {data, error} = await sb.from('weekly_checkins').select('id,user_id,status,requested_at,responded_at').eq('week_start', weekStart).in('user_id', ids);
+    if(error) console.error('renderCoachDashboardListHtml error:', error);
+    rows = data||[];
+  }
+  const byUser = {};
+  rows.forEach(r=>{ byUser[r.user_id]=r; });
+  const items = students.map(s=>({profile:s, row:byUser[s.id]||null, status: byUser[s.id]?.status||null}));
+  const filtered = _coachDashFilter==='all' ? items
+    : _coachDashFilter==='no_request' ? items.filter(x=>!x.status)
+    : items.filter(x=>x.status===_coachDashFilter);
+  const counts = {
+    total: items.length,
+    pending: items.filter(x=>x.status==='pending').length,
+    in_review: items.filter(x=>x.status==='in_review').length,
+    responded: items.filter(x=>x.status==='responded').length,
+    completed: items.filter(x=>x.status==='completed').length,
+    no_request: items.filter(x=>!x.status).length,
+  };
+  const filterBtn = (key,label) => `<button onclick="setCoachDashFilter('${key}')" style="padding:6px 12px;border-radius:999px;border:1px solid ${_coachDashFilter===key?'var(--acc)':'var(--border)'};background:${_coachDashFilter===key?'rgba(232,93,4,.18)':'var(--surface2)'};color:${_coachDashFilter===key?'var(--acc)':'var(--text-muted)'};font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;flex-shrink:0">${label}</button>`;
+  const listHtml = filtered.length ? filtered.map(x=>{
+    const avatarLetter = (x.profile.name||'?').trim().charAt(0).toUpperCase()||'?';
+    const subTxt = x.row?.requested_at ? fmtShortDate(new Date(x.row.requested_at)) : 'Bu hafta talep yok';
+    return `<div onclick="openCoachDetail('${x.profile.id}','${weekStart}')" style="display:flex;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-bottom:8px;cursor:pointer">
+      <div style="width:32px;height:32px;border-radius:50%;background:rgba(232,93,4,.15);color:var(--acc);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex-shrink:0">${avatarLetter}</div>
+      <div style="flex:1;min-width:0">
+        <div style="font-size:13px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${x.profile.name||'—'}</div>
+        <div style="font-size:10px;color:var(--muted)">${subTxt}</div>
+      </div>
+      ${checkinStatusBadgeHtml(x.status) || '<span style="font-size:10px;color:var(--muted)">—</span>'}
+    </div>`;
+  }).join('') : '<div class="empty-state">Bu filtrede kimse yok.</div>';
+
+  return `<div style="max-width:600px;margin:0 auto">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
+      <h2 style="font-family:'Inter',sans-serif;font-weight:700;font-size:20px">👥 Koç Paneli</h2>
+      <button onclick="closeCoachDashboard()" style="background:none;border:none;color:var(--muted);font-size:24px;cursor:pointer;line-height:1">✕</button>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:14px">
+      <button class="btn btn-outline btn-sm" onclick="coachDashNav(-1)">‹</button>
+      <span style="font-size:13px;color:var(--muted);min-width:140px;text-align:center">${weekLabel}</span>
+      <button class="btn btn-outline btn-sm" onclick="coachDashNav(1)">›</button>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:16px">
+      <div style="text-align:center;background:var(--surface2);border-radius:10px;padding:10px"><div style="font-size:20px;font-weight:700">${counts.total}</div><div style="font-size:9px;color:var(--muted);text-transform:uppercase">Öğrenci</div></div>
+      <div style="text-align:center;background:var(--surface2);border-radius:10px;padding:10px"><div style="font-size:20px;font-weight:700;color:#f7c948">${counts.pending}</div><div style="font-size:9px;color:var(--muted);text-transform:uppercase">Bekleyen</div></div>
+      <div style="text-align:center;background:var(--surface2);border-radius:10px;padding:10px"><div style="font-size:20px;font-weight:700;color:#60a5fa">${counts.in_review}</div><div style="font-size:9px;color:var(--muted);text-transform:uppercase">İncelemede</div></div>
+      <div style="text-align:center;background:var(--surface2);border-radius:10px;padding:10px"><div style="font-size:20px;font-weight:700;color:#34d399">${counts.responded+counts.completed}</div><div style="font-size:9px;color:var(--muted);text-transform:uppercase">Tamamlanan</div></div>
+    </div>
+    <div style="display:flex;gap:6px;overflow-x:auto;margin-bottom:14px;padding-bottom:2px">
+      ${filterBtn('all','Tümü ('+counts.total+')')}
+      ${filterBtn('pending','⏳ Bekleyen ('+counts.pending+')')}
+      ${filterBtn('in_review','👀 İncelemede ('+counts.in_review+')')}
+      ${filterBtn('responded','💬 Yanıtlandı ('+counts.responded+')')}
+      ${filterBtn('completed','✅ Tamamlandı ('+counts.completed+')')}
+      ${filterBtn('no_request','— Talep Yok ('+counts.no_request+')')}
+    </div>
+    <div>${listHtml}</div>
+  </div>`;
+}
+
+// Öğrencinin tek bir haftasının tam raporu + koç yanıt formu. computeWeeklyCheckinData'yı
+// o öğrenci (forProfile) için ve bir önceki hafta için de (karşılaştırma) çağırır -
+// switchViewUser çağırmadan, bkz. computeWeeklyCheckinData/programForDate yorumları.
+async function renderCoachDetailHtml(){
+  const {userId, weekStart, offset} = _coachDashDetail;
+  const student = allProfiles.find(x=>x.id===userId);
+  if(!student) return '<div class="empty-state">Öğrenci bulunamadı.</div>';
+  let row = await loadCurrentWeekCheckinRow(userId, weekStart);
+  if(row && row.status==='pending'){
+    await markCheckinInReview(row.id);
+    row = {...row, status:'in_review'};
+  }
+  const [curData, prevData] = await Promise.all([
+    computeWeeklyCheckinData(offset, student),
+    computeWeeklyCheckinData(offset-1, student),
+  ]);
+  const w=curData.workout, n=curData.nutrition, wt=curData.weight;
+  const pw=prevData.workout, pn=prevData.nutrition;
+  const workoutColorHex = w.color==='green'?'#34d399':w.color==='yellow'?'#f7c948':'#ff5c38';
+  const muscleChips = (list,color)=> list.length ? list.map(m=>`<span style="font-size:10px;padding:4px 10px;border-radius:999px;background:${color}22;color:${color};border:1px solid ${color}44">${m}</span>`).join('') : '<span style="font-size:11px;color:var(--text-muted)">—</span>';
+  const kcalPct = n.targetKcal ? Math.min(100, Math.round(n.avgKcal/n.targetKcal*100)) : 0;
+  const adherenceColor = n.adherencePct>=80?'#34d399':n.adherencePct>=50?'#f7c948':'#ff5c38';
+  const weightArrow = wt.change==null?'':wt.change>0?'🔺':wt.change<0?'🔻':'➡️';
+  const weightTxt = wt.change==null?'Bu hafta ölçüm yok':`${wt.change>0?'+':''}${wt.change} kg`;
+  const deltaTxt = (cur,prev,unit) => {
+    if(cur==null||prev==null) return '';
+    const dlt = Math.round((cur-prev)*10)/10;
+    if(dlt===0) return ' <span style="color:var(--text-muted)">(geçen hafta ile aynı)</span>';
+    return ` <span style="color:${dlt>0?'#34d399':'#ff5c38'}">(${dlt>0?'+':''}${dlt}${unit} geçen haftaya göre)</span>`;
+  };
+  const feedback = row?.feedback || {};
+  const FB_EMOJI = ['','😫','😕','😐','🙂','😄'];
+  const fbRow = (label, val) => `<div style="display:flex;justify-content:space-between;font-size:12px;padding:5px 0"><span style="color:var(--muted)">${label}</span><span>${val?FB_EMOJI[val]+' '+val+'/5':'—'}</span></div>`;
+  const fbBool = (label, val) => `<div style="display:flex;justify-content:space-between;font-size:12px;padding:5px 0"><span style="color:var(--muted)">${label}</span><span>${val===true?'✅ Evet':val===false?'❌ Hayır':'—'}</span></div>`;
+  const reviewCardHtml = row ? `<div style="background:var(--surface2);border:1px solid rgba(232,93,4,.25);border-radius:14px;padding:16px;margin-bottom:12px">
+      <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--acc);margin-bottom:10px">💬 Koç Yanıtı</h3>
+      <textarea id="coachNoteInp" rows="3" placeholder="Değerlendirme, geri bildirim..." style="width:100%;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-size:13px;outline:none;resize:none;box-sizing:border-box;margin-bottom:8px">${row.coach_note||''}</textarea>
+      <input id="coachTargetInp" type="text" value="${row.coach_target||''}" placeholder="🎯 Sonraki hafta hedefi..." style="width:100%;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-size:13px;outline:none;box-sizing:border-box">
+    </div>` : '';
+
+  return `<div style="max-width:600px;margin:0 auto;padding-bottom:${row?'90px':'20px'}">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
+      <button onclick="backToCoachDashList()" style="background:none;border:none;color:var(--muted);font-size:20px;cursor:pointer;line-height:1;flex-shrink:0">←</button>
+      <div style="flex:1;min-width:0">
+        <div style="font-size:16px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${student.name||'—'}</div>
+        <div style="font-size:11px;color:var(--muted)">${curData.weekLabel}</div>
+      </div>
+      ${checkinStatusBadgeHtml(row?.status)}
+      <button onclick="closeCoachDashboard()" style="background:none;border:none;color:var(--muted);font-size:22px;cursor:pointer;line-height:1;flex-shrink:0">✕</button>
+    </div>
+
+    <div style="background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:12px">
+      <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:12px">🏋️ Antrenman</h3>
+      <div style="display:flex;align-items:center;gap:16px">
+        <div style="position:relative;width:90px;height:90px;flex-shrink:0">
+          ${checkinRingSvg(w.completionPct, w.color)}
+          <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column">
+            <div style="font-size:18px;font-weight:700;color:${workoutColorHex}">${w.days}/${w.targetDays}</div>
+            <div style="font-size:8px;color:var(--text-muted)">gün</div>
+          </div>
+        </div>
+        <div style="flex:1;min-width:0">
+          <div style="font-size:12px;color:${workoutColorHex};font-weight:600;margin-bottom:6px">${w.verdict}</div>
+          <div style="font-size:11px;color:var(--text-muted)">Geçen hafta: ${pw.days}/${pw.targetDays} gün${deltaTxt(w.days,pw.days,' gün')}</div>
+          <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px">${muscleChips(w.musclesTrained,'#34d399')}</div>
+          ${w.musclesMissed.length?`<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:5px">${muscleChips(w.musclesMissed,'#ff5c38')}</div>`:''}
+        </div>
+      </div>
+      ${w.totalSets?`<div style="font-size:10px;color:var(--text-muted);margin-top:10px">${w.totalSets} set · ${w.totalVolume} kg toplam hacim</div>`:''}
+    </div>
+
+    <div style="background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:12px">
+      <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:12px">🥗 Beslenme</h3>
+      <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px;flex-wrap:wrap;gap:4px">
+        <span style="font-size:13px;font-weight:700">${n.avgKcal} / ${n.targetKcal} kcal ort.${deltaTxt(n.avgKcal,pn.avgKcal,' kcal')}</span>
+        <span style="font-size:11px;font-weight:700;color:${adherenceColor}">%${n.adherencePct} uyum</span>
+      </div>
+      <div style="height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden;margin-bottom:10px">
+        <div style="height:100%;width:${kcalPct}%;background:${adherenceColor};border-radius:3px"></div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11px;color:var(--text-muted)">
+        <div>💪 Protein: <b style="color:var(--text)">${n.avgProtein}g / ${n.targetProtein}g</b>${deltaTxt(n.avgProtein,pn.avgProtein,'g')}</div>
+        <div>📅 ${n.loggedDays}/7 gün loglandı</div>
+      </div>
+    </div>
+
+    <div style="background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:12px">
+      <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:10px">⚖️ Vücut</h3>
+      <div style="font-size:18px;font-weight:700;margin-bottom:4px">${weightArrow} ${weightTxt}</div>
+      ${wt.kgLeft!=null?`<div style="font-size:11px;color:var(--text-muted)">Hedefe ${Math.abs(wt.kgLeft)} kg kaldı${wt.goalVerdict?' · '+wt.goalVerdict:''}</div>`:''}
+    </div>
+
+    <div style="background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:12px">
+      <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:10px">✍️ Öğrenci Geri Bildirimi</h3>
+      ${row ? `${fbRow('Enerji', feedback.energy)}${fbRow('Uyku', feedback.sleep)}${fbRow('Motivasyon', feedback.motivation)}${fbBool('Antrenman planına uydu mu?', feedback.followedWorkout)}${fbBool('Beslenme planına uydu mu?', feedback.followedNutrition)}
+        ${feedback.biggestChallenge?`<div style="font-size:12px;margin-top:8px"><b style="color:var(--text-muted)">Zorluk:</b> ${feedback.biggestChallenge}</div>`:''}
+        ${feedback.improveNextWeek?`<div style="font-size:12px;margin-top:4px"><b style="color:var(--text-muted)">İyileştirmek istediği:</b> ${feedback.improveNextWeek}</div>`:''}
+        ${row.note?`<div style="font-size:12px;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.06);white-space:pre-wrap"><b style="color:var(--text-muted)">Not:</b> ${row.note}</div>`:''}`
+        : '<div style="font-size:11px;color:var(--muted)">Bu hafta henüz check-in göndermedi.</div>'}
+    </div>
+
+    ${reviewCardHtml}
+
+    ${row?`<div style="position:fixed;bottom:0;left:0;right:0;background:var(--surface);border-top:1px solid var(--border);padding:12px 16px">
+      <div style="max-width:600px;margin:0 auto">
+        <button class="btn btn-acc" style="width:100%" onclick="submitCoachReview('${row.id}')">Yanıtla ve Gönder</button>
+      </div>
+    </div>`:''}
+  </div>`;
+}
+async function submitCoachReview(rowId){
+  if(!rowId) return;
+  const note = document.getElementById('coachNoteInp')?.value.trim() || '';
+  const target = document.getElementById('coachTargetInp')?.value.trim() || '';
+  const ok = await saveCoachReview(rowId, note, target);
+  const t=document.createElement('div');
+  t.style.cssText=`position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid ${ok?'rgba(52,211,153,.3)':'rgba(255,92,56,.4)'};border-radius:12px;padding:12px 20px;z-index:10000;font-size:13px;color:${ok?'#34d399':'#ff5c38'}`;
+  t.textContent = ok ? 'Yanıt gönderildi! 🎉' : 'Yanıt gönderilemedi, tekrar dene.';
+  document.body.appendChild(t);
+  setTimeout(()=>t.remove(),3000);
+  if(ok) renderCoachDashboardModal();
 }
 
 // ── Profil sekmesi: Check-in kartı (buton + ayarlar + geçmiş) ──
 function checkinAdherenceColor(pct){ return pct>=80?'#34d399':pct>=60?'#f7c948':'#ff5c38'; }
 async function loadCheckinHistory(userId){
   try{
-    const {data, error} = await sb.from('weekly_checkins').select('week_start,data,note').eq('user_id', userId).order('week_start',{ascending:false}).limit(8);
+    const {data, error} = await sb.from('weekly_checkins').select('id,week_start,data,note,status,coach_note,coach_target').eq('user_id', userId).order('week_start',{ascending:false}).limit(8);
     if(error) throw error;
-    if(data) return data.map(r=>({...(r.data||{}), note:r.note, week:r.week_start}));
+    if(data) return data.map(r=>({...(r.data||{}), note:r.note, week:r.week_start, id:r.id, status:r.status, coach_note:r.coach_note, coach_target:r.coach_target}));
   }catch(e){ console.error('loadCheckinHistory Supabase hatası, localStorage\'a bakılıyor:', e); }
   try{
     const raw = localStorage.getItem('weeklyCheckins');
@@ -9812,12 +10205,37 @@ async function renderCheckinCard(p){
       <span style="color:${checkinAdherenceColor(workoutPct)}">%${workoutPct} antrenman</span>
       <span style="color:${checkinAdherenceColor(nutriPct)}">%${Math.round(nutriPct)} beslenme</span>
       <span style="color:var(--text-muted);flex-shrink:0">${c.weightChange!=null?(c.weightChange>0?'+':'')+c.weightChange+' kg':'—'}</span>
+      ${!isAdmin() ? checkinStatusBadgeHtml(c.status) : ''}
     </div>`;
   }).join('') : '<div style="font-size:11px;color:var(--muted);text-align:center;padding:10px">Henüz check-in yok</div>';
 
+  // "Koçun" durumu - SADECE öğrenci tarafında. Admin kendi profilinde de
+  // (koçu yok), bir öğrenciyi görüntülerken de (o zaman "Koç Paneli"ni
+  // kullanır, bkz. showCoachDashboard) bu bölümü görmez.
+  let coachSectionHtml = '';
+  if(!isAdmin()){
+    const {monday} = checkinWeekBounds(0);
+    const weekStart = checkinWeekDayStrs(monday)[0];
+    const curRow = await loadCurrentWeekCheckinRow(p.id, weekStart);
+    const status = curRow?.status || null;
+    coachSectionHtml = `<div style="background:rgba(232,93,4,.06);border:1px solid rgba(232,93,4,.2);border-radius:12px;padding:12px 14px;margin-bottom:12px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:${status?'6px':'0'}">
+        <span style="font-size:12px;font-weight:700;color:var(--text)">🏋️ Koçun: ${COACH_NAME}</span>
+        ${checkinStatusBadgeHtml(status)}
+      </div>
+      ${!status ? '<div style="font-size:11px;color:var(--muted)">Bu hafta henüz check-in göndermedin.</div>' : ''}
+      ${(curRow && (curRow.coach_note || curRow.coach_target)) ? `
+        ${curRow.coach_note?`<div style="font-size:12px;color:var(--text);margin-top:6px;white-space:pre-wrap">${curRow.coach_note}</div>`:''}
+        ${curRow.coach_target?`<div style="font-size:11px;color:var(--text-muted);margin-top:4px"><b style="color:var(--text)">🎯</b> ${curRow.coach_target}</div>`:''}
+        ${status==='responded'?`<button class="btn btn-outline btn-sm" style="width:100%;margin-top:8px" onclick="ackCheckinResponse('${curRow.id}')">Gördüm, Tamamla ✓</button>`:''}
+      ` : ''}
+    </div>`;
+  }
+
   el.innerHTML = `<div class="prof-section">
     <h3>📋 Haftalık Check-in</h3>
-    <button class="btn btn-acc btn-sm" style="width:100%;margin-bottom:10px" onclick="openCheckinModal()">Check-in Yap</button>
+    ${coachSectionHtml}
+    <button class="btn btn-acc btn-sm" style="width:100%;margin-bottom:10px" onclick="openCheckinModal()">${isAdmin()?'Check-in Yap':'Haftalık Check-in Gönder'}</button>
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
       <label style="font-size:11px;color:var(--muted);flex-shrink:0">Check-in Günü</label>
       <select onchange="setCheckinDay(this.value)" style="flex:1;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:6px 8px;color:var(--text);font-size:12px">${dayOptionsHtml}</select>
@@ -9847,14 +10265,30 @@ function renderProfileScreen(){
   renderSelfDeleteCard(p);
 }
 
-function renderAdminReportCard(){
+async function renderAdminReportCard(){
   const el = document.getElementById('adminReportCard');
   if(!el) return;
   if(!isAdmin()){ el.innerHTML=''; return; }
+  // Bekleyen check-in talebi sayısı - gerçek bir arka plan bildirimi (push)
+  // YOK (bu uygulamada hiç kurulu değil, bkz. önceki "push bildirim"
+  // konuşması); admin Profil sekmesini her açtığında bu rozeti görerek
+  // "bekleyen var mı" fark eder - bildirim altyapısının bu projede
+  // ulaşabildiği en gerçekçi karşılığı bu.
+  const students = coachStudentProfiles();
+  let pendingCount = 0;
+  if(students.length){
+    const {monday} = checkinWeekBounds(0);
+    const weekStart = localDateStr(monday);
+    const {data, error} = await sb.from('weekly_checkins').select('status').eq('week_start', weekStart).in('user_id', students.map(s=>s.id)).eq('status','pending');
+    if(error) console.error('renderAdminReportCard pending sayımı hatası:', error);
+    pendingCount = data?.length || 0;
+  }
+  const badgeHtml = pendingCount ? `<span style="font-size:10px;padding:3px 9px;border-radius:999px;background:#f7c94822;color:#f7c948;border:1px solid #f7c94844;margin-left:6px">${pendingCount} bekleyen</span>` : '';
   el.innerHTML = `<div class="prof-section">
     <h3>📊 Tüm Üyeler Raporu</h3>
     <p style="font-size:11px;color:var(--muted);margin-bottom:10px;line-height:1.5">Her üye için makro hedefleri (BMR/TDEE bazlı) ve program/kas grubu özetini içeren bir Excel dosyası indirir.</p>
-    <button class="btn btn-acc" id="adminReportBtn" style="width:100%" onclick="exportAllUsersExcel()">⬇️ Excel Raporu İndir</button>
+    <button class="btn btn-acc" id="adminReportBtn" style="width:100%;margin-bottom:8px" onclick="exportAllUsersExcel()">⬇️ Excel Raporu İndir</button>
+    <button class="btn btn-outline" style="width:100%" onclick="showCoachDashboard()">👥 Koç Paneli${badgeHtml}</button>
   </div>`;
 }
 
