@@ -7762,6 +7762,53 @@ const EFFECTIVE_MUSCLE_MAP = {
   'seated calf raise':{primary:['calves'],secondary:[]},
   'shrug':{primary:['traps'],secondary:[]},
   'cable crunch':{primary:['abs'],secondary:[]},
+  // Kullanıcının "overhead press hem triceps hem deltoid primary mi" sorusu
+  // üzerine EXERCISE_DB'nin TAMAMI tarandı: 2+ kas etiketi olup burada hiç
+  // satırı OLMAYAN her hareket, hiçbir primary/secondary ayrımı yapılmadan
+  // TÜM etiketlerini primary sayıyordu (lookupEffectiveMuscleMap'in isim
+  // bazlı fallback'i). Aşağıdakiler bu taramada bulunan, gerçek
+  // biyomekaniğe göre primary/secondary ayrımı eklenen hareketler.
+  'overhead press':{primary:['front_delt'],secondary:['side_delt','triceps']},
+  'arnold press':{primary:['front_delt'],secondary:['side_delt']},
+  'landmine press':{primary:['front_delt'],secondary:['pectoral']},
+  'push up':{primary:['pectoral'],secondary:['triceps']},
+  'weighted push up':{primary:['pectoral'],secondary:['triceps']},
+  'close grip bench':{primary:['triceps'],secondary:['pectoral']},
+  'close grip push up':{primary:['triceps'],secondary:['pectoral']},
+  'diamond push up':{primary:['triceps'],secondary:['pectoral']},
+  // "Dip" (paralel bar) kas etiketinde pektoral önce geliyor ("Alt
+  // Pectoral · Triceps") - öne eğik dip varyasyonu literatürde genelde göğüs
+  // ağırlıklı sayılır. "Bench Dip" FARKLI bir hareket (sadece triceps
+  // etiketli) - KORUMA satırı olmasaydı 'dip' alt dizesini içerdiği için
+  // yanlışlıkla pektorale de kredi verirdi.
+  'dip':{primary:['pectoral'],secondary:['triceps']},
+  'bench dip':{primary:['triceps'],secondary:[]},
+  'chin up':{primary:['lat'],secondary:['biceps']},
+  // Sırt çekişleri: "kalınlık" (rhomboid/mid-back) odaklı olanlar vs "lat"
+  // (genişlik) odaklı olanlar ayrıştırıldı - Meadows Row ve One Arm
+  // Dumbbell Row literatürde özellikle lat-odaklı/uzun ROM hareketler
+  // olarak biliniyor, diğerleri (T-Bar/Cable/Inverted Row) klasik
+  // "kalınlık" (mid-back) hareketleri.
+  't bar row':{primary:['rhomboid'],secondary:['lat']},
+  'cable row':{primary:['rhomboid'],secondary:['lat']},
+  'inverted row':{primary:['rhomboid'],secondary:['lat']},
+  'meadows row':{primary:['lat'],secondary:['rhomboid']},
+  'one arm dumbbell row':{primary:['lat'],secondary:['rhomboid']},
+  // Kalça menteşesi hareketleri: hamstring/glute hangisinin asıl hareket
+  // ettiricisi olduğu harekete göre değişir - Good Morning/Glute Ham Raise
+  // diz fleksiyonu/erector ağırlıklı (hamstring primary), Cable Pull-Through
+  // ise kablo direnç açısı nedeniyle glute-ağırlıklı kabul edilir.
+  'good morning':{primary:['hamstring'],secondary:['glute']},
+  'glute ham raise':{primary:['hamstring'],secondary:['glute']},
+  'cable pull through':{primary:['glute'],secondary:['hamstring']},
+  // Deadlift GERÇEK bir çift-primary hareket (hamstring+glute kalça
+  // menteşesinin asıl hareket ettiricileri) - "hammer curl" (biceps+
+  // brachialis) ile AYNI çoklu-primary deseni; sırt kasları burada stabilize
+  // edici (secondary) rol oynar, asıl hareket ettirici DEĞİLDİR.
+  'conventional deadlift':{primary:['hamstring','glute'],secondary:['rhomboid']},
+  // Ab Wheel Rollout: öz (abs) hareketin asıl hedefi, lat sadece omuz
+  // pozisyonunu stabilize eden ikincil bir katkı sağlar.
+  'ab wheel rollout':{primary:['abs'],secondary:['lat']},
   // AŞAĞIDAKİLER sırf "tam eşleşme önce kontrol edilir" kuralından
   // yararlanan KORUMA satırları - üstteki genel anahtar kelimeler
   // (ör. 'squat', 'leg press', 'reverse pec deck') bunların isminin İÇİNDE

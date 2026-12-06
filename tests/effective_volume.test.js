@@ -98,6 +98,7 @@ new Function('exports', parts + '\n' + `
   exports.POPULAR_SPLITS = POPULAR_SPLITS;
   exports.EXERCISE_DB = EXERCISE_DB;
   exports.EXDB_TAG_TO_GROUP = EXDB_TAG_TO_GROUP;
+  exports.normalizeExName = normalizeExName;
 `)(sandbox);
 
 const {
@@ -105,7 +106,7 @@ const {
   addEffectiveSets, computeEffectiveMuscleVolume, programWeeklyEntries,
   computePlannedEffectiveMuscleVolume, getEffectiveVolumeSettings,
   setEffectiveVolumeSettings, effectiveVolumeTier, POPULAR_SPLITS,
-  EXERCISE_DB, EXDB_TAG_TO_GROUP,
+  EXERCISE_DB, EXDB_TAG_TO_GROUP, normalizeExName,
 } = sandbox;
 
 let passed = 0, failed = 0;
@@ -394,6 +395,95 @@ console.log('== BUG: "Kas Grubu Bazlı Oluştur" ve ilgili ekranlar İKİNCİL k
     assert.strictEqual(r.biceps.direct, 0, 'Biceps primary DEĞİL, direct 0 olmalı');
     assert.strictEqual(r.biceps.indirect, 4, 'Biceps secondary olarak 4 "dolaylı" set almalı (katsayı UYGULANMADAN ÖNCEKİ ham sayı)');
     assert.strictEqual(r.biceps.effective, 2, 'Biceps EFEKTİF set sayısı 4 değil 2 olmalı (4 × 0.5 katsayı) - eski bug burada 4 gösteriyordu');
+  });
+}
+
+console.log('== Overhead Press: Anterior Deltoid primary, Triceps secondary (Seated DB Shoulder Press ile tutarlı) ==');
+{
+  // Kullanıcının sorusu: "Overhead press hem triceps hem deltoid primary mi?"
+  // Önceden EFFECTIVE_MUSCLE_MAP'te özel bir satırı yoktu, bu yüzden isim
+  // bazlı fallback'e düşüyordu (EXERCISE_DB'nin muscles:['front_delt','triceps']
+  // etiketlerinin TAMAMI primary sayılıyordu, secondary ayrımı YOKTU) - aynı
+  // omuz-presi ailesindeki "Seated DB Shoulder Press" ile tutarsızdı.
+  test('"Overhead Press" artık front_delt primary (direct), triceps secondary (indirect ×0.5) veriyor', () => {
+    const m = lookupEffectiveMuscleMap('Overhead Press');
+    assert.deepStrictEqual(m.primary, ['front_delt']);
+    assert.deepStrictEqual(m.secondary, ['side_delt', 'triceps']);
+  });
+  test('tam senaryo: Overhead Press 4 set -> Anterior Deltoid 4 direct, Triceps 2 efektif (4×0.5), ikisi de 4 DEĞİL', () => {
+    const schedule = [{ name: 'Push', type: 'full', day: 'Pazartesi', exercises: [
+      { name: 'Overhead Press', muscle: 'Anterior Deltoid · Triceps', sets: 4, reps: '8,8,6,6', restSec: 120 },
+    ] }];
+    const r = computePlannedEffectiveMuscleVolume(schedule, 0.5);
+    assert.strictEqual(r.front_delt.direct, 4);
+    assert.strictEqual(r.front_delt.effective, 4);
+    assert.strictEqual(r.triceps.direct, 0);
+    assert.strictEqual(r.triceps.indirect, 4);
+    assert.strictEqual(r.triceps.effective, 2);
+  });
+}
+
+console.log('== Kullanıcının "tüm hareketlere o gözle bak" isteği üzerine TÜM EXERCISE_DB taranıp eksik primary/secondary ayrımları eklendi ==');
+{
+  test('Bench Dip (SADECE triceps etiketli) "dip" genel anahtar kelimesinin ETKİSİNDE KALMAZ (koruma satırı) - pektoral kredisi almaz', () => {
+    const m = lookupEffectiveMuscleMap('Bench Dip');
+    assert.deepStrictEqual(m.primary, ['triceps']);
+    assert.deepStrictEqual(m.secondary, []);
+  });
+  test('Dip (paralel bar, pectoral+triceps etiketli) pectoral primary, triceps secondary', () => {
+    const m = lookupEffectiveMuscleMap('Dip');
+    assert.deepStrictEqual(m.primary, ['pectoral']);
+    assert.deepStrictEqual(m.secondary, ['triceps']);
+  });
+  test('Push-Up ailesi (Push-Up/Weighted/Close-Grip/Diamond) birbirine karışmadan doğru şemayı alır', () => {
+    assert.deepStrictEqual(lookupEffectiveMuscleMap('Push-Up'), { primary: ['pectoral'], secondary: ['triceps'] });
+    assert.deepStrictEqual(lookupEffectiveMuscleMap('Weighted Push-Up'), { primary: ['pectoral'], secondary: ['triceps'] });
+    assert.deepStrictEqual(lookupEffectiveMuscleMap('Close-Grip Push-Up'), { primary: ['triceps'], secondary: ['pectoral'] });
+    assert.deepStrictEqual(lookupEffectiveMuscleMap('Diamond Push-Up'), { primary: ['triceps'], secondary: ['pectoral'] });
+  });
+  test('Chin-Up: lat primary, biceps secondary (Pull-Up ile tutarlı)', () => {
+    assert.deepStrictEqual(lookupEffectiveMuscleMap('Chin-Up'), { primary: ['lat'], secondary: ['biceps'] });
+  });
+  test('Sırt çekişleri: "kalınlık" (T-Bar/Cable/Inverted Row) rhomboid primary, "lat-odaklı" (Meadows/One Arm DB Row) lat primary', () => {
+    assert.deepStrictEqual(lookupEffectiveMuscleMap('T-Bar Row').primary, ['rhomboid']);
+    assert.deepStrictEqual(lookupEffectiveMuscleMap('Cable Row').primary, ['rhomboid']);
+    assert.deepStrictEqual(lookupEffectiveMuscleMap('Inverted Row').primary, ['rhomboid']);
+    assert.deepStrictEqual(lookupEffectiveMuscleMap('Meadows Row').primary, ['lat']);
+    assert.deepStrictEqual(lookupEffectiveMuscleMap('One Arm Dumbbell Row').primary, ['lat']);
+  });
+  test('Kalça menteşeleri: Good Morning/Glute Ham Raise hamstring primary, Cable Pull-Through glute primary (ters yön, kasıtlı)', () => {
+    assert.deepStrictEqual(lookupEffectiveMuscleMap('Good Morning'), { primary: ['hamstring'], secondary: ['glute'] });
+    assert.deepStrictEqual(lookupEffectiveMuscleMap('Glute Ham Raise'), { primary: ['hamstring'], secondary: ['glute'] });
+    assert.deepStrictEqual(lookupEffectiveMuscleMap('Cable Pull-Through'), { primary: ['glute'], secondary: ['hamstring'] });
+  });
+  test('Conventional Deadlift: hamstring+glute İKİSİ DE primary (Hammer Curl\'daki çoklu-primary deseniyle AYNI), rhomboid secondary', () => {
+    assert.deepStrictEqual(lookupEffectiveMuscleMap('Conventional Deadlift'), { primary: ['hamstring', 'glute'], secondary: ['rhomboid'] });
+  });
+  test('Arnold Press: front_delt primary, side_delt secondary', () => {
+    assert.deepStrictEqual(lookupEffectiveMuscleMap('Arnold Press'), { primary: ['front_delt'], secondary: ['side_delt'] });
+  });
+  test('Landmine Press: front_delt primary, pectoral secondary', () => {
+    assert.deepStrictEqual(lookupEffectiveMuscleMap('Landmine Press'), { primary: ['front_delt'], secondary: ['pectoral'] });
+  });
+  test('Ab Wheel Rollout: abs primary, lat secondary', () => {
+    assert.deepStrictEqual(lookupEffectiveMuscleMap('Ab Wheel Rollout'), { primary: ['abs'], secondary: ['lat'] });
+  });
+  test('SAĞLAMLIK: EXERCISE_DB\'deki 2+ kas etiketli hareketler arasında, kendi etiketleri FARKLI gruplara ayrılan ve hâlâ EFFECTIVE_MUSCLE_MAP\'te özel satırı olmayan (=hâlâ hepsini primary sayan) hareket kalmadı', () => {
+    const EXDB_TAG_TO_GROUP = {
+      glute_max: 'glute', glute_med: 'glute', quad: 'quad', hamstring: 'hamstring',
+      chest: 'pectoral', lat: 'lat', mid_back: 'rhomboid',
+      front_delt: 'front_delt', side_delt: 'side_delt', rear_delt: 'rear_delt',
+      biceps: 'biceps', triceps: 'triceps', abs: 'abs', calves: 'calves', forearm: 'brachialis',
+    };
+    const missing = [];
+    EXERCISE_DB.forEach(ex => {
+      const ownGroups = new Set((ex.muscles || []).map(t => EXDB_TAG_TO_GROUP[t]).filter(Boolean));
+      if (ownGroups.size < 2) return; // tek gruba düşen (ör. iki glute alt etiketi) zaten ayrım gerektirmiyor
+      const n = normalizeExName(ex.name);
+      const hasExplicit = !!EFFECTIVE_MUSCLE_MAP[n] || Object.keys(EFFECTIVE_MUSCLE_MAP).some(k => n.includes(k) || k.includes(n));
+      if (!hasExplicit) missing.push(ex.name);
+    });
+    assert.deepStrictEqual(missing, []);
   });
 }
 
