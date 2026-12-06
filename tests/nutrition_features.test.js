@@ -264,6 +264,35 @@ console.log('== recentWeightLogsForTrend (BUG: aylarca süren düz dönem trend/
     assert.strictEqual(recent.length, 3, 'yetersiz güncel veri varken tüm geçmişe düşülmeli');
   });
 
+  test('2. BİLDİRİM - BUG SENARYOSU: seyrek tartılan biri için "tüm geçmişe" fallback de ARTIK SINIRSIZ DEĞİL (en fazla son 6 kayıt)', () => {
+    // Neredeyse bir yıl boyunca aynı kiloda (düz dönem) + son tartımda
+    // gerçek bir yükseliş, ama son 21 günde (11-13'ten sonrası) yalnızca
+    // BUGÜNKÜ (12-04) kayıt var (seyrek tartılıyor, bir öncekiki tartım
+    // 10-25'te - 21 günden daha eski) - fallback tetiklenir. Toplam 8 kayıt
+    // (maxPoints'ten fazla) olduğu için eski kod TÜMÜNÜ (neredeyse 1 yıllık
+    // düz dönem dahil) kullanıp trend'i aşırı suluyordu - hedefe (80kg)
+    // sadece 0.8kg kalmış olsa bile "hâlâ aylarca uzak" bir tarih üretiyordu.
+    const allLogs = [
+      { date: '2026-01-01', weight: 76.6 },
+      { date: '2026-02-15', weight: 76.6 },
+      { date: '2026-04-01', weight: 76.6 },
+      { date: '2026-06-01', weight: 76.6 },
+      { date: '2026-08-01', weight: 76.6 },
+      { date: '2026-09-15', weight: 76.6 },
+      { date: '2026-10-25', weight: 78.5 }, // 21 günden eski (10-25 < 11-13 kesim noktası)
+      { date: '2026-12-04', weight: 79.2 }, // bugün, son 21 günde TEK kayıt
+    ];
+    const recent = recentWeightLogsForTrend(allLogs);
+    assert.strictEqual(recent.length, 6, 'fallback en fazla son 6 kayda sıkışmalı (maxPoints varsayılanı)');
+    assert.deepStrictEqual(recent.map(l => l.date), ['2026-04-01', '2026-06-01', '2026-08-01', '2026-09-15', '2026-10-25', '2026-12-04']);
+    // En eski (çok eski düz dönemin başlangıcı) 2 kayıt tamamen elenmiş olmalı
+    assert.ok(!recent.some(l => l.date === '2026-01-01'), 'en eski kayıt artık pencerede olmamalı');
+    assert.ok(!recent.some(l => l.date === '2026-02-15'), 'ikinci en eski kayıt da artık pencerede olmamalı');
+    const fullSlope = computeWeightTrend(allLogs).slopePerDay;
+    const cappedSlope = computeWeightTrend(recent).slopePerDay;
+    assert.ok(cappedSlope > fullSlope * 1.5, `sınırlı fallback eğimi (${cappedSlope}) sınırsız tüm-geçmiş eğiminden (${fullSlope}) belirgin şekilde büyük olmalı`);
+  });
+
   test('2\'den az kayıt (0 veya 1) hiç filtrelenmeden olduğu gibi döner, hata fırlatmaz', () => {
     assert.deepStrictEqual(recentWeightLogsForTrend([]), []);
     const single = [{ date: '2026-12-04', weight: 79 }];

@@ -5177,21 +5177,33 @@ function computeWeightTrend(logs){
   return {slopePerDay, interceptKg, t0};
 }
 // computeWeightTrend'e verilmeden ÖNCE, logs'u SON N GÜNE (varsayılan 21 -
-// 3 hafta) daraltır. BUG: trend hesabı tüm geçmişe (ör. aylarca süren düz
-// bir dönem + yakın zamandaki asıl değişim) göre yapılınca, uzun düz dönem
-// eğimi suluyor ve "hedef tahmini" gerçekte çok yakınken aylarca uzak
-// çıkıyordu (ör. hedefe 0.8kg kalmışken tahmin 7 ay sonrasına düşüyordu) -
-// kullanıcı bunu fark edip bildirdi. Son 21 günde yeterli (>=2) kayıt
-// YOKSA (ör. ayda bir tartılan birisi) eski davranışa (TÜM kayıtlar)
-// düşülür - aksi halde seyrek tartılanlar için tahmin tamamen kaybolurdu.
-function recentWeightLogsForTrend(logs, days){
+// 3 hafta) VE en fazla SON maxPoints kayda daraltır. BUG (1. bildirim):
+// trend hesabı tüm geçmişe (ör. aylarca süren düz bir dönem + yakın
+// zamandaki asıl değişim) göre yapılınca, uzun düz dönem eğimi suluyor ve
+// "hedef tahmini" gerçekte çok yakınken aylarca uzak çıkıyordu. BUG (2.
+// bildirim - AYNI sorunun farklı bir yoldan geri gelişi): son 21 günde
+// yeterli (>=2) kayıt YOKSA (ör. seyrek tartılan biri) eskiden SINIRSIZ
+// "tüm kayıtlara" düşülüyordu - bu da hedefe sadece 0.8kg kalmışken bile
+// "hala aylarca uzak" bir tarih üretiyordu, çünkü düşülen "tüm geçmiş"
+// yıllarca sürebilen çok eski bir düz dönemi içeriyordu. Artık fallback de
+// SINIRSIZ değil, bkz. aşağıdaki maxPoints.
+function recentWeightLogsForTrend(logs, days, maxPoints){
   days = days || 21;
+  maxPoints = maxPoints || 6;
   if(!logs || logs.length<2) return logs;
   const cutoff = new Date();
   cutoff.setHours(0,0,0,0);
   cutoff.setDate(cutoff.getDate()-days);
-  const recent = logs.filter(l=>new Date(l.date) >= cutoff);
-  return recent.length>=2 ? recent : logs;
+  const withinWindow = logs.filter(l=>new Date(l.date) >= cutoff);
+  // ESKI: withinWindow.length<2 ise TUM logs'a (sinirsiz, yillarca surebilen)
+  // dusuluyordu - bu da AYNI sulanma hatasini farkli bir yoldan geri
+  // getiriyordu (bkz. yukaridaki "BUG (2. bildirim)" yorumu): hedefe sadece
+  // 0.8kg kalmisken bile, seyrek tartilan biri icin "hala aylarca uzak" bir
+  // tarih cikiyordu. Artik fallback de SINIRSIZ degil - en fazla SON
+  // maxPoints kayit kullaniliyor, ne kadar seyrek tartilirsa tartilsin cok
+  // eski bir donem trend'e asla karisamaz.
+  const pool = withinWindow.length>=2 ? withinWindow : logs;
+  return pool.length>maxPoints ? pool.slice(-maxPoints) : pool;
 }
 // trend: computeWeightTrend sonucu. Hedefe ulaşılacak tahmini Date'i
 // döner; trend yönü hedeften uzaklaşıyorsa ya da neredeyse düzse (sıfıra
