@@ -163,13 +163,15 @@ console.log('== addMuscleFirstExerciseToDay ==');
     extractConst('ISOLATION_EXERCISE_NAMES'),
     extractFunction('isCompoundExercise'),
     extractFunction('sortExercisesCompoundFirst'),
+    extractFunction('_woExDetailed'),
+    extractFunction('buildPickedExercise'),
     extractFunction('addMuscleFirstExerciseToDay'),
   ].join('\n');
 
-  function makeHarness(schedule, pendingExercise) {
+  function makeHarness(schedule, pendingExercise, pendingScheme) {
     const removedIds = [];
     const renderCalls = { count: 0 };
-    const win = { _mfPendingExercise: pendingExercise };
+    const win = { _mfPendingExercise: pendingExercise, _mfPendingScheme: pendingScheme || 'standard' };
     const doc = { getElementById: () => ({ remove: () => removedIds.push(1) }) };
     const fn = new Function(
       '_woSchedule', 'window', 'document', 'renderMuscleFirstBuilder',
@@ -213,6 +215,29 @@ console.log('== addMuscleFirstExerciseToDay ==');
     const schedule = [{ day: 'Pazartesi', type: 'full', name: 'Antrenman', exercises: [] }];
     const h = makeHarness(schedule, { name: 'Squat' });
     assert.doesNotThrow(() => h.addMuscleFirstExerciseToDay(5));
+  });
+  test('"failure" şeması: ısınma (10 tekrar) + 8-6-4 working set, son iki set failure notu', () => {
+    const schedule = [{ day: 'Pazartesi', type: 'full', name: 'Antrenman', exercises: [] }];
+    const h = makeHarness(schedule, { name: 'Bench Press', muscle: 'Göğüs', restSec: 120 }, 'failure');
+    h.addMuscleFirstExerciseToDay(0);
+    const added = schedule[0].exercises[0];
+    assert.strictEqual(added.warmup, true);
+    assert.deepStrictEqual(added.setsDef.map(s => s.reps), ['10', '8', '6', '4']);
+    assert.strictEqual(added.setsDef[0].type, 'warmup');
+    assert.deepStrictEqual(added.setsDef.slice(1).map(s => s.type), ['working', 'working', 'working']);
+    assert.strictEqual(added.sets, 4);
+    assert.strictEqual(added.reps, '10,8,6,4');
+    assert.ok(/son iki set/i.test(added.tip), 'tip "son iki set...failure" mantığını içermeli');
+    assert.strictEqual(added.restSec, 120);
+  });
+  test('"standard" şeması (ya da şema verilmezse) eski davranış aynen korunur', () => {
+    const schedule = [{ day: 'Pazartesi', type: 'full', name: 'Antrenman', exercises: [] }];
+    const h = makeHarness(schedule, { name: 'Squat', sets: 5, reps: '5', restSec: 150 }, 'standard');
+    h.addMuscleFirstExerciseToDay(0);
+    const added = schedule[0].exercises[0];
+    assert.strictEqual(added.sets, 5);
+    assert.strictEqual(added.reps, '5');
+    assert.strictEqual(added.setsDef, undefined);
   });
 }
 

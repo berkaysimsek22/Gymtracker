@@ -68,6 +68,8 @@ const parts = [
   extractFunction('resizeRepsScheme'),
   extractFunction('updateExSetsInPreview'),
   extractFunction('addExToPreview'),
+  extractFunction('_woExDetailed'),
+  extractFunction('buildPickedExercise'),
   extractFunction('addExerciseToDayDetailFromPicker'),
 ].join('\n');
 
@@ -75,13 +77,16 @@ const parts = [
 // (yeniden atanmıyor) - bu yüzden parametre olarak geçmek güvenli; diğer
 // bağımlılıklar (activeProfile/saveProgram/showWoDayDetail/confirm/alert/
 // document) da aynı şekilde mock olarak geçiliyor (tests/avg_macros.test.js'teki
-// 'sb' parametresiyle AYNI yöntem).
-function makeHarness({ schedule, dayIdx = 0, splitMeta = null, profile = { id: 'u1' }, domValues = {}, confirmResult = true }) {
+// 'sb' parametresiyle AYNI yöntem). window._mfPendingScheme (bkz.
+// buildPickedExercise) varsayılan 'standard' - "Standart/To Failure" seçimi
+// tests/muscle_first_builder.test.js'te ayrıca test ediliyor.
+function makeHarness({ schedule, dayIdx = 0, splitMeta = null, profile = { id: 'u1' }, domValues = {}, confirmResult = true, pendingScheme = 'standard' }) {
   const saveProgramCalls = [];
   let renderCount = 0;
+  const win = { _mfPendingScheme: pendingScheme };
   const factory = new Function(
     '_woSchedule', '_woDayDetailIdx', '_woSplitMeta',
-    'activeProfile', 'saveProgram', 'showWoDayDetail', 'confirm', 'alert', 'document',
+    'activeProfile', 'saveProgram', 'showWoDayDetail', 'confirm', 'alert', 'document', 'window',
     parts + `
     return { persistWoPreviewIfLive, moveExInPreview, delExFromPreview, resizeRepsScheme, updateExSetsInPreview, addExToPreview, addExerciseToDayDetailFromPicker };
     `
@@ -93,9 +98,10 @@ function makeHarness({ schedule, dayIdx = 0, splitMeta = null, profile = { id: '
     () => { renderCount++; },
     () => confirmResult,
     () => {},
-    { getElementById: (id) => (domValues[id] !== undefined ? { value: domValues[id] } : null) }
+    { getElementById: (id) => (domValues[id] !== undefined ? { value: domValues[id] } : null) },
+    win
   );
-  return { ...api, saveProgramCalls, getRenderCount: () => renderCount };
+  return { ...api, saveProgramCalls, getRenderCount: () => renderCount, win };
 }
 
 function sampleDay() {
@@ -259,6 +265,14 @@ test('olmayan bir gün indexinde çağrılırsa hata fırlatmaz', () => {
   const day = sampleDay();
   const h = makeHarness({ schedule: [day], dayIdx: 7 });
   assert.doesNotThrow(() => h.addExerciseToDayDetailFromPicker({ name: 'Hip Thrust' }));
+});
+test('"failure" şeması burada da çalışır (ısınma+8-6-4) ve eklendikten sonra şema "standard"a sıfırlanır', () => {
+  const day = sampleDay();
+  const h = makeHarness({ schedule: [day], pendingScheme: 'failure' });
+  h.addExerciseToDayDetailFromPicker({ name: 'Bench Press', muscle: 'Göğüs', restSec: 120 });
+  const added = day.exercises.find(e => e.name === 'Bench Press');
+  assert.deepStrictEqual(added.setsDef.map(s => s.reps), ['10', '8', '6', '4']);
+  assert.strictEqual(h.win._mfPendingScheme, 'standard');
 });
 
 console.log(`\n${passed} geçti, ${failed} başarısız.`);

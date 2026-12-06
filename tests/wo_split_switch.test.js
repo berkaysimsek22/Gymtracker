@@ -79,6 +79,43 @@ console.log('== renderWoWeekTable: "Split\'i Değiştir" kısayolu ==');
   });
 }
 
+console.log('== renderWoWeekTable: geri butonu "Kas Grubu Bazlı Oluştur"tan gelince oraya döner ==');
+{
+  // Semih'in bildirdiği hata: "Kas Grubu Bazlı Oluştur" ekranından "📅
+  // Haftalık Takvimden Düzenle"ye geçilip oradan geri basılınca, akışın
+  // KENDİ ekranına değil "Gün/Öncelik Seçimi"ne (renderCustomSplitBuilder)
+  // dönüyordu - kullanıcıya "tamamen çıktı" gibi görünüyordu. isCustom tek
+  // başına ayırt edemiyordu çünkü previewCustomSplit() da AYNI isCustom:true
+  // meta'yı kullanıyor - fromMuscleFirst bayrağı bu ikisini ayırt eder.
+  const parts = [extractFunction('_woDayMeta'), extractFunction('renderWoWeekTable')].join('\n');
+  function run({ schedule, splitMeta, canEditVal }) {
+    const el = makeFakeEl();
+    const fn = new Function(
+      '_woSchedule', '_woSplitMeta', '_woShowAlt', 'canEdit', 'document',
+      parts + '\nrenderWoWeekTable();'
+    );
+    fn(schedule, splitMeta, false, () => canEditVal, { getElementById: () => el });
+    return el.innerHTML;
+  }
+  const schedule = [{ type: 'full', day: 'Pazartesi', name: 'Gün B', exercises: [{ name: 'Squat' }] }];
+
+  test('_woSplitMeta.fromMuscleFirst=true ise geri butonu renderMuscleFirstBuilder()\'a döner', () => {
+    const html = run({ schedule, splitMeta: { id: 'custom', isCustom: true, fromMuscleFirst: true, name: 'x', tagline: 'y' }, canEditVal: true });
+    assert.ok(html.includes('onclick="renderMuscleFirstBuilder()"'), 'geri butonu renderMuscleFirstBuilder() çağırmalı');
+    assert.ok(html.includes('Kas Grubu Bazlı Oluştur'), 'buton etiketi "Kas Grubu Bazlı Oluştur" olmalı');
+  });
+  test('isCustom=true AMA fromMuscleFirst YOKSA ("Kendi Split\'imi Oluştur" şablon akışı) eski davranış korunur', () => {
+    const html = run({ schedule, splitMeta: { id: 'custom', isCustom: true, name: 'x', tagline: 'y' }, canEditVal: true });
+    assert.ok(html.includes('onclick="renderCustomSplitBuilder()"'));
+    assert.ok(!html.includes('onclick="renderMuscleFirstBuilder()"'));
+  });
+  test('isCustom olmayan hazır bir split\'te geri butonu yine Split Listesi\'ne döner', () => {
+    const html = run({ schedule, splitMeta: { id: 'ppl', name: 'x', tagline: 'y' }, canEditVal: true });
+    assert.ok(html.includes('Split Listesi'));
+    assert.ok(!html.includes('onclick="renderMuscleFirstBuilder()"'));
+  });
+}
+
 console.log('== showWoDayDetail: aynı kısayol gün detayında da var ==');
 {
   const parts = [extractFunction('_woDayMeta'), extractFunction('showWoDayDetail')].join('\n');
