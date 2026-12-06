@@ -6808,7 +6808,12 @@ function buildBlankScheduleForDays(days){
 function startMuscleFirstBuilder(){
   const days = _customBuilderDays || 4;
   _woSchedule = buildBlankScheduleForDays(days);
-  _woSplitMeta = {id:'custom', name:"Kendi Split'im", tagline:`${days} gün/hafta · kas grubuna dokunup hareket ekle, hazır olunca haftalık takvimden uygula.`, isCustom:true};
+  // fromMuscleFirst: "📅 Haftalık Takvimden Düzenle"ye geçilip oradan geri
+  // basılınca "Gün/Öncelik Seçimi"ne (renderCustomSplitBuilder) DEĞİL, bu
+  // akışın kendi ekranına (renderMuscleFirstBuilder) dönsün diye - bkz.
+  // renderWoWeekTable'daki backAction. isCustom tek başına yetmiyordu çünkü
+  // previewCustomSplit() de AYNI isCustom:true meta'yı kullanıyor.
+  _woSplitMeta = {id:'custom', name:"Kendi Split'im", tagline:`${days} gün/hafta · kas grubuna dokunup hareket ekle, hazır olunca haftalık takvimden uygula.`, isCustom:true, fromMuscleFirst:true};
   _woShowAlt = false;
   _woPreviewEditMode = true;
   renderMuscleFirstBuilder();
@@ -6865,7 +6870,10 @@ function openMuscleExercisePicker(groupId){
           <div style="font-size:10px;color:var(--muted);margin-top:2px">${ex.muscle||''} · ${ex.sets||3}×${ex.reps||'10-12'}</div>
         </div>
       </div>
-      <button class="btn btn-acc btn-sm" style="flex-shrink:0" onclick="pickMuscleFirstExercise(${i})">+ Ekle</button>
+      <div style="display:flex;flex-direction:column;gap:4px;flex-shrink:0">
+        <button class="btn btn-outline btn-sm" style="padding:5px 10px;font-size:10px;white-space:nowrap" onclick="pickMuscleFirstExercise(${i},'standard')">Standart</button>
+        <button class="btn btn-acc btn-sm" style="padding:5px 10px;font-size:10px;white-space:nowrap" onclick="pickMuscleFirstExercise(${i},'failure')">🔥 To Failure</button>
+      </div>
     </div>`).join('') : '<div class="empty-state">Bu kas grubu için hareket bulunamadı.</div>';
   const modal = document.createElement('div');
   modal.id = 'mfExModal';
@@ -6885,12 +6893,36 @@ function openMuscleExercisePicker(groupId){
 // "🎯 Kas Grubuna Göre Ekle" ile açıldığında - zaten belli bir günün (
 // _woDayDetailIdx) içindeyiz, gün sormaya gerek yok, doğrudan o güne eklenir.
 let _mfPickerContext = 'builder';
-function pickMuscleFirstExercise(idx){
+// 'standard' = EXERCISE_DB'deki varsayılan set/tekrar aynen kullanılır.
+// 'failure' = ısınma (10 tekrar) + 8-6-4 working set; son iki set (6 ve 4
+// tekrar) failure'a kadar - bkz. buildPickedExercise.
+window._mfPendingScheme = 'standard';
+function pickMuscleFirstExercise(idx, scheme){
   const ex = window._mfPickerList && window._mfPickerList[idx];
   if(!ex) return;
   document.getElementById('mfExModal')?.remove();
+  window._mfPendingScheme = scheme || 'standard';
   if(_mfPickerContext==='dayDetail'){ addExerciseToDayDetailFromPicker(ex); return; }
   showMuscleFirstDayPicker(ex);
+}
+// Secilen semaya (bkz. pickMuscleFirstExercise) gore gercek egzersiz
+// nesnesini kurar - hem Kas Grubu Bazli Olustur (addMuscleFirstExerciseToDay)
+// hem Gun Detayi'ndaki "Kas Grubuna Gore Ekle" (addExerciseToDayDetailFromPicker)
+// AYNI fonksiyonu kullanir. 'failure' semasi POPULAR_SPLITS'teki AYNI
+// yapilandirilmis set modelini (_woExDetailed, setsDef) kullanir - boylece
+// gercek antrenmanda ısınma seti dogru isaretlenir (warmup-row) ve "💡" ipucu
+// (buildExCard) son iki setin failure'a kadar calisilmasi gerektigini hatirlatir.
+function buildPickedExercise(ex, scheme){
+  if(scheme==='failure'){
+    const setsDef = [
+      {reps:'10', type:'warmup', effort:'warmup'},
+      {reps:'8', type:'working', effort:'80'},
+      {reps:'6', type:'working', effort:'85'},
+      {reps:'4', type:'working', effort:'90+'},
+    ];
+    return _woExDetailed(ex.name, ex.muscle||'', true, setsDef, ex.restSec||90, "Isınma sonrası 8 tekrarla başla, son iki seti (6 ve 4 tekrar) failure'a kadar çalış.");
+  }
+  return {name: ex.name, muscle: ex.muscle||'', sets: ex.sets||3, reps: ex.reps||'10-12', restSec: ex.restSec||90, tip: ex.tip||null};
 }
 function showMuscleFirstDayPicker(ex){
   document.getElementById('mfDayModal')?.remove();
@@ -6914,10 +6946,11 @@ function addMuscleFirstExerciseToDay(dayIdx){
   const ex = window._mfPendingExercise;
   const day = _woSchedule && _woSchedule[dayIdx];
   if(!ex || !day) return;
-  day.exercises.push({name: ex.name, muscle: ex.muscle||'', sets: ex.sets||3, reps: ex.reps||'10-12', restSec: ex.restSec||90, tip: ex.tip||null});
+  day.exercises.push(buildPickedExercise(ex, window._mfPendingScheme));
   sortExercisesCompoundFirst(day.exercises);
   document.getElementById('mfDayModal')?.remove();
   window._mfPendingExercise = null;
+  window._mfPendingScheme = 'standard';
   renderMuscleFirstBuilder();
 }
 
@@ -7045,8 +7078,9 @@ function renderWoWeekTable(){
   // kısayol - eskiden sadece "← Split Listesi"yle geri çıkıp oradan
   // seçilebiliyordu, buton olarak ayrıca da gösteriliyor.
   const changeSplitBtn = (!_woSplitMeta && canEdit()) ? `<button class="btn btn-outline btn-sm" style="width:100%;margin-top:10px" onclick="renderWoSplit(document.getElementById('woContent'))">🔁 Split'i Değiştir</button>` : '';
-  const backAction = _woSplitMeta?.isCustom ? 'renderCustomSplitBuilder()' : `renderWoSplit(document.getElementById('woContent'))`;
-  el.innerHTML = `<button class="btn btn-outline btn-sm" style="margin-bottom:12px" onclick="${backAction}">← ${_woSplitMeta?.isCustom?'Gün/Öncelik Seçimi':'Split Listesi'}</button>
+  const backAction = _woSplitMeta?.fromMuscleFirst ? 'renderMuscleFirstBuilder()' : _woSplitMeta?.isCustom ? 'renderCustomSplitBuilder()' : `renderWoSplit(document.getElementById('woContent'))`;
+  const backLabel = _woSplitMeta?.fromMuscleFirst ? 'Kas Grubu Bazlı Oluştur' : _woSplitMeta?.isCustom ? 'Gün/Öncelik Seçimi' : 'Split Listesi';
+  el.innerHTML = `<button class="btn btn-outline btn-sm" style="margin-bottom:12px" onclick="${backAction}">← ${backLabel}</button>
     ${header}
     <div class="wo-week-table">${rows}</div>
     ${analyzeBtn}
@@ -7330,7 +7364,8 @@ function addExToPreview(){
 function addExerciseToDayDetailFromPicker(ex){
   const day = _woSchedule && _woSchedule[_woDayDetailIdx];
   if(!day) return;
-  day.exercises.push({name: ex.name, muscle: ex.muscle||'', sets: ex.sets||3, reps: ex.reps||'10-12', restSec: ex.restSec||90, tip: ex.tip||null});
+  day.exercises.push(buildPickedExercise(ex, window._mfPendingScheme));
+  window._mfPendingScheme = 'standard';
   sortExercisesCompoundFirst(day.exercises);
   persistWoPreviewIfLive();
   showWoDayDetail(_woDayDetailIdx);
