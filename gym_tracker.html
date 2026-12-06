@@ -5177,21 +5177,33 @@ function computeWeightTrend(logs){
   return {slopePerDay, interceptKg, t0};
 }
 // computeWeightTrend'e verilmeden ÖNCE, logs'u SON N GÜNE (varsayılan 21 -
-// 3 hafta) daraltır. BUG: trend hesabı tüm geçmişe (ör. aylarca süren düz
-// bir dönem + yakın zamandaki asıl değişim) göre yapılınca, uzun düz dönem
-// eğimi suluyor ve "hedef tahmini" gerçekte çok yakınken aylarca uzak
-// çıkıyordu (ör. hedefe 0.8kg kalmışken tahmin 7 ay sonrasına düşüyordu) -
-// kullanıcı bunu fark edip bildirdi. Son 21 günde yeterli (>=2) kayıt
-// YOKSA (ör. ayda bir tartılan birisi) eski davranışa (TÜM kayıtlar)
-// düşülür - aksi halde seyrek tartılanlar için tahmin tamamen kaybolurdu.
-function recentWeightLogsForTrend(logs, days){
+// 3 hafta) VE en fazla SON maxPoints kayda daraltır. BUG (1. bildirim):
+// trend hesabı tüm geçmişe (ör. aylarca süren düz bir dönem + yakın
+// zamandaki asıl değişim) göre yapılınca, uzun düz dönem eğimi suluyor ve
+// "hedef tahmini" gerçekte çok yakınken aylarca uzak çıkıyordu. BUG (2.
+// bildirim - AYNI sorunun farklı bir yoldan geri gelişi): son 21 günde
+// yeterli (>=2) kayıt YOKSA (ör. seyrek tartılan biri) eskiden SINIRSIZ
+// "tüm kayıtlara" düşülüyordu - bu da hedefe sadece 0.8kg kalmışken bile
+// "hala aylarca uzak" bir tarih üretiyordu, çünkü düşülen "tüm geçmiş"
+// yıllarca sürebilen çok eski bir düz dönemi içeriyordu. Artık fallback de
+// SINIRSIZ değil, bkz. aşağıdaki maxPoints.
+function recentWeightLogsForTrend(logs, days, maxPoints){
   days = days || 21;
+  maxPoints = maxPoints || 6;
   if(!logs || logs.length<2) return logs;
   const cutoff = new Date();
   cutoff.setHours(0,0,0,0);
   cutoff.setDate(cutoff.getDate()-days);
-  const recent = logs.filter(l=>new Date(l.date) >= cutoff);
-  return recent.length>=2 ? recent : logs;
+  const withinWindow = logs.filter(l=>new Date(l.date) >= cutoff);
+  // ESKI: withinWindow.length<2 ise TUM logs'a (sinirsiz, yillarca surebilen)
+  // dusuluyordu - bu da AYNI sulanma hatasini farkli bir yoldan geri
+  // getiriyordu (bkz. yukaridaki "BUG (2. bildirim)" yorumu): hedefe sadece
+  // 0.8kg kalmisken bile, seyrek tartilan biri icin "hala aylarca uzak" bir
+  // tarih cikiyordu. Artik fallback de SINIRSIZ degil - en fazla SON
+  // maxPoints kayit kullaniliyor, ne kadar seyrek tartilirsa tartilsin cok
+  // eski bir donem trend'e asla karisamaz.
+  const pool = withinWindow.length>=2 ? withinWindow : logs;
+  return pool.length>maxPoints ? pool.slice(-maxPoints) : pool;
 }
 // trend: computeWeightTrend sonucu. Hedefe ulaşılacak tahmini Date'i
 // döner; trend yönü hedeften uzaklaşıyorsa ya da neredeyse düzse (sıfıra
@@ -6835,9 +6847,15 @@ function startMuscleFirstBuilder(){
 function renderMuscleFirstBuilder(){
   const el = document.getElementById('woContent');
   if(!el) return;
-  const vol = computeMuscleSets(_woSchedule, null);
+  // ETKİLİ hacim kullanılıyor (computeMuscleSets DEĞİL) - aksi halde ör.
+  // Pull-Up hem Sırt'a hem Biceps'e TAM (4 set) kredi veriyordu; "Etkili
+  // Hacim" panelinde zaten ayırdığımız primary(direkt)/secondary(dolaylı,
+  // %50 katsayılı) ayrımı burada da uygulanıyor - aynı hareketin iki farklı
+  // ekranda birbirini tutmayan iki ayrı set sayısı göstermesi kafa
+  // karıştırıyordu.
+  const vol = computePlannedEffectiveMuscleVolume(_woSchedule);
   const grid = ANALYSIS_MUSCLE_GROUPS.map(g=>{
-    const sets = (vol[g.id]||{sets:0}).sets;
+    const sets = (vol[g.id]||{effective:0}).effective;
     const color = sets ? muscleVolumeColor(sets) : 'var(--border)';
     return `<button onclick="_mfPickerContext='builder';openMuscleExercisePicker('${g.id}')" style="background:var(--surface2);border:2px solid ${color};border-radius:12px;padding:10px 6px;text-align:center;cursor:pointer">
       <div style="font-size:20px">${MUSCLE_GROUP_ICONS[g.id]||'💪'}</div>
@@ -7189,9 +7207,10 @@ function fmtEstDuration(sec){
 
 function renderMiniMuscleVolumeHtml(){
   if(!_woSchedule) return '';
-  const vol = computeMuscleSets(_woSchedule, null);
+  // bkz. renderMuscleFirstBuilder yorumu - ETKİLİ hacim (direkt+dolaylı*katsayı)
+  const vol = computePlannedEffectiveMuscleVolume(_woSchedule);
   const chips = ANALYSIS_MUSCLE_GROUPS.map(g=>{
-    const sets = (vol[g.id]||{sets:0}).sets;
+    const sets = (vol[g.id]||{effective:0}).effective;
     return `<div style="display:flex;align-items:center;gap:5px;padding:4px 9px;border-radius:999px;background:var(--surface2);border:1px solid var(--border)">
       <span style="width:7px;height:7px;border-radius:50%;background:${muscleVolumeColor(sets)};flex:0 0 auto"></span>
       <span style="font-size:10px;color:var(--text)">${g.label}</span>
@@ -7387,9 +7406,10 @@ function addExerciseToDayDetailFromPicker(ex){
 function openMuscleGroupModalForDayDetail(){
   _mfPickerContext = 'dayDetail';
   document.getElementById('mfGroupModal')?.remove();
-  const vol = computeMuscleSets(_woSchedule, null);
+  // bkz. renderMuscleFirstBuilder yorumu - ETKİLİ hacim (direkt+dolaylı*katsayı)
+  const vol = computePlannedEffectiveMuscleVolume(_woSchedule);
   const grid = ANALYSIS_MUSCLE_GROUPS.map(g=>{
-    const sets = (vol[g.id]||{sets:0}).sets;
+    const sets = (vol[g.id]||{effective:0}).effective;
     const color = sets ? muscleVolumeColor(sets) : 'var(--border)';
     return `<button onclick="document.getElementById('mfGroupModal').remove();openMuscleExercisePicker('${g.id}')" style="background:var(--surface2);border:2px solid ${color};border-radius:12px;padding:10px 6px;text-align:center;cursor:pointer">
       <div style="font-size:20px">${MUSCLE_GROUP_ICONS[g.id]||'💪'}</div>
@@ -7571,28 +7591,6 @@ function muscleVolumeLabel(sets){
   if(sets<=12) return 'Orta';
   if(sets<=20) return 'Yoğun';
   return 'Çok Yoğun';
-}
-
-// schedule: 7 gunluk program dizisi. dayIdx=null -> haftalik (tum gunlerin
-// toplami), dayIdx=0..6 -> sadece o gun. Her grup icin {sets, exercises:
-// {adı: set_sayisi}} dondurur.
-function computeMuscleSets(schedule, dayIdx){
-  const result = {};
-  ANALYSIS_MUSCLE_GROUPS.forEach(g=>{ result[g.id] = {sets:0, exercises:{}}; });
-  const days = dayIdx===null ? (schedule||[]) : [schedule?.[dayIdx]].filter(Boolean);
-  days.forEach(day=>{
-    if(!day || day.type==='rest' || !day.exercises) return;
-    day.exercises.forEach(ex=>{
-      const groups = classifyExerciseMuscles(ex);
-      const sets = parseInt(ex.sets)||0;
-      groups.forEach(gid=>{
-        if(!result[gid]) return;
-        result[gid].sets += sets;
-        result[gid].exercises[ex.name] = (result[gid].exercises[ex.name]||0) + sets;
-      });
-    });
-  });
-  return result;
 }
 
 // EXERCISE_DB'nin 'muscles' etiket sozlugunu (showMuscleVisual'da kullanilan)
@@ -8083,11 +8081,20 @@ function selectPmaMuscle(id){ _pmaSelected = (_pmaSelected===id) ? null : id; re
 
 function renderProgramMuscleAnalysis(){
   document.getElementById('pmaModal')?.remove();
-  const volumes = computeMuscleSets(_woSchedule, _pmaMode==='daily' ? _pmaDayIdx : null);
+  // Vucut haritasi + legend + secili-kas detayi ARTIK ayni ekranin alt
+  // kismindaki "💪 Etkili Hacim" boluguyle AYNI sayiyi (direkt+dolayli*katsayi)
+  // kullaniyor - eskiden iki farkli sayi (naif tam-sayim vs etkili) AYNI
+  // modalde yan yana gorunup kafa karistiriyordu (bkz. kullanicinin "Pull-Up
+  // hem sirta hem bicepse tam kredi veriyor, etkili diye ayirmamis miydik"
+  // bildirimi). evolSettings/evolSchedule asagida (eskiden daha gec
+  // tanimlaniyordu) bu yuzden yukari tasindi.
+  const evolSettings = getEffectiveVolumeSettings();
+  const evolSchedule = _pmaMode==='daily' ? [_woSchedule[_pmaDayIdx]].filter(Boolean) : _woSchedule;
+  const volumes = computePlannedEffectiveMuscleVolume(evolSchedule, evolSettings.coef);
   const attrsFor = (id) => {
-    const v = volumes[id] || {sets:0};
+    const v = volumes[id] || {effective:0};
     const isSel = _pmaSelected===id;
-    return `fill="${muscleVolumeColor(v.sets)}" stroke="${isSel?'#e85d04':'#000'}" stroke-width="${isSel?2.5:1}" style="cursor:pointer" onclick="selectPmaMuscle('${id}')"`;
+    return `fill="${muscleVolumeColor(v.effective)}" stroke="${isSel?'#e85d04':'#000'}" stroke-width="${isSel?2.5:1}" style="cursor:pointer" onclick="selectPmaMuscle('${id}')"`;
   };
   const front = `<svg viewBox="0 0 120 260" width="130" xmlns="http://www.w3.org/2000/svg">
     <ellipse cx="60" cy="22" rx="16" ry="18" fill="#2a2a2a" stroke="#444" stroke-width="1"/>
@@ -8137,13 +8144,16 @@ function renderProgramMuscleAnalysis(){
   let detailHtml = '';
   if(_pmaSelected){
     const g = ANALYSIS_MUSCLE_GROUPS.find(x=>x.id===_pmaSelected);
-    const v = volumes[_pmaSelected] || {sets:0, exercises:{}};
+    const v = volumes[_pmaSelected] || {effective:0, direct:0, indirect:0, exercises:{}};
     const exEntries = Object.entries(v.exercises);
-    const exList = exEntries.length ? exEntries.map(([n,s])=>`<div style="display:flex;justify-content:space-between;font-size:11px;padding:4px 0;border-bottom:1px solid var(--border)"><span>${n}</span><span style="color:var(--text-muted)">${s} set</span></div>`).join('') : '<div class="empty-state" style="padding:8px 0">Bu kas grubunu çalıştıran hareket yok.</div>';
+    const exList = exEntries.length ? exEntries.map(([n,s])=>{
+      const parts=[]; if(s.direct) parts.push(s.direct+' direkt'); if(s.indirect) parts.push(s.indirect+' dolaylı');
+      return `<div style="display:flex;justify-content:space-between;font-size:11px;padding:4px 0;border-bottom:1px solid var(--border)"><span>${n}</span><span style="color:var(--text-muted)">${parts.join(' + ')}</span></div>`;
+    }).join('') : '<div class="empty-state" style="padding:8px 0">Bu kas grubunu çalıştıran hareket yok.</div>';
     detailHtml = `<div style="background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-top:14px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
         <div style="font-weight:700;font-size:13px">${g.label}</div>
-        <div style="font-size:12px;font-weight:700;color:${muscleVolumeColor(v.sets)}">${v.sets} set${_pmaMode==='weekly'?'/hafta':''} · ${muscleVolumeLabel(v.sets)}</div>
+        <div style="font-size:12px;font-weight:700;color:${muscleVolumeColor(v.effective)}">${v.effective} efektif set${_pmaMode==='weekly'?'/hafta':''} · ${muscleVolumeLabel(v.effective)}</div>
       </div>
       ${exList}
     </div>`;
@@ -8155,13 +8165,10 @@ function renderProgramMuscleAnalysis(){
     <span><span style="color:#22c55e">■</span> Yoğun (13-20)</span>
     <span><span style="color:#ef4444">■</span> Çok Yoğun (20+)</span>
   </div>`;
-  // Direct/Indirect/Effective hacim - split önizlemesinde (_woSchedule) de
-  // gösterilsin diye buraya eklendi (sadece aktif/uygulanmış program için
-  // değil, kütüphaneden henüz UYGULANMAMIŞ bir split'e bakarken de çalışır).
-  const evolSettings = getEffectiveVolumeSettings();
-  const evolSchedule = _pmaMode==='daily' ? [_woSchedule[_pmaDayIdx]].filter(Boolean) : _woSchedule;
-  const evolResult = computePlannedEffectiveMuscleVolume(evolSchedule, evolSettings.coef);
-  const evolRows = buildEffectiveVolumeRowsHtml(evolResult, evolSettings, 'pmaEvolEx', 'Bu seçimde egzersiz bulunamadı.');
+  // Asagidaki "Etkili Hacim" bolugu de ARTIK AYNI volumes/evolSettings'i
+  // (yukarida hesaplandi) kullanıyor - ayrı bir ikinci hesaplama YOK, tek
+  // kaynak tek sayı.
+  const evolRows = buildEffectiveVolumeRowsHtml(volumes, evolSettings, 'pmaEvolEx', 'Bu seçimde egzersiz bulunamadı.');
   const evolHtml = `<div style="margin-top:16px;padding-top:14px;border-top:1px solid rgba(255,255,255,.08)">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
       <h4 style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin:0">💪 Etkili Hacim (Direct/Indirect)</h4>
