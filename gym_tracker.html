@@ -299,10 +299,20 @@ button:active{transform:scale(.97)}
 .ex-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);margin-bottom:8px;overflow:hidden;transition:border-color .2s,background .2s;box-shadow:var(--card-shadow)}
 .ex-card:active{border-color:var(--border-strong)}
 .ex-card.completed{border-color:var(--acc-border);background:var(--acc-dim)}
-.ex-header{padding:16px;min-height:48px;display:flex;align-items:center;gap:10px;cursor:pointer}
+/* Uzun egzersiz adlari (ör. "Chest Supported Row", "Seated DB Shoulder
+   Press") + yapilandirilmis set metinleri (ör. "10,10,8,8×4") tek satirda
+   sıkışınca isim metni kisaltma/düzenleme/sil butonlariyla CAKISIYORDU
+   (hepsi ayni flex satirinda, dar ekranda isim kucuk bir sutuna sikisip
+   2-3 satira sariyor, butonlar dikeyde ortalaninca ustune biniyordu).
+   Baslik artik iki satir: ust satir rozet+isim+ok, alt satir pilller/
+   butonlar - boylece isim ne kadar uzun olursa olsun butonlarla asla
+   cakismiyor. */
+.ex-header{padding:16px;cursor:pointer;display:flex;flex-direction:column;gap:8px}
+.ex-header-top{display:flex;align-items:center;gap:10px;min-height:28px}
+.ex-header-actions{display:flex;align-items:center;gap:5px;flex-wrap:wrap;justify-content:flex-end;padding-left:38px}
 .ex-num-badge{width:28px;height:28px;border-radius:8px;background:var(--surface3);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:var(--text-muted);flex-shrink:0}
 .ex-info{flex:1;min-width:0}
-.ex-name-display{font-size:15px;font-weight:600;letter-spacing:-.2px;font-family:'Inter',sans-serif}
+.ex-name-display{font-size:15px;font-weight:600;letter-spacing:-.2px;font-family:'Inter',sans-serif;overflow-wrap:break-word}
 .ex-muscle-display{font-size:11px;color:var(--text-muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ex-meta{display:flex;gap:5px;align-items:center;flex-shrink:0}
 .meta-pill{font-size:9px;padding:2px 7px;border-radius:7px;background:var(--surface3);color:var(--text-muted)}
@@ -3911,21 +3921,25 @@ function buildExCard(ex, di, ei, prevSets) {
   const gifUrl = findExerciseGif(ex.name);
   const gifHtml = gifUrl ? `<div class="ex-gif"><img src="${gifUrl}" alt="${ex.name}" loading="lazy" style="width:100%;max-width:280px;border-radius:8px;margin:0 auto 10px;display:block"></div>` : '';
   card.innerHTML = `<div class="ex-header" onclick="toggleEC('ec_${di}_${ei}')">
-    <div class="ex-num-badge">${ei+1}</div>
-    <div class="ex-info"><div class="ex-name-display">${ex.name}</div><div class="ex-muscle-display">${(()=>{
-      const isolate = ex.muscle.split('·')[0].split('+')[0].trim();
-      const region = dashMuscleRegion(ex.muscle);
-      const showIsolate = isolate && region.toLowerCase()!==isolate.toLowerCase();
-      return '<span style="color:#ef4444;font-weight:500">'+region+'</span>'+(showIsolate?'<span style="color:var(--muted)"> · '+isolate+'</span>':'');
-    })()}</div></div>
-    <div class="ex-meta">
-      <div class="meta-pill${comp?' done-pill':''}" id="mp_${di}_${ei}">${done}/${ex.sets}</div>
-      <div class="meta-pill">${ex.reps}×${ex.sets}</div>
+    <div class="ex-header-top">
+      <div class="ex-num-badge">${ei+1}</div>
+      <div class="ex-info"><div class="ex-name-display">${ex.name}</div><div class="ex-muscle-display">${(()=>{
+        const isolate = ex.muscle.split('·')[0].split('+')[0].trim();
+        const region = dashMuscleRegion(ex.muscle);
+        const showIsolate = isolate && region.toLowerCase()!==isolate.toLowerCase();
+        return '<span style="color:#ef4444;font-weight:500">'+region+'</span>'+(showIsolate?'<span style="color:var(--muted)"> · '+isolate+'</span>':'');
+      })()}</div></div>
+      <div class="expand-arr">⌄</div>
     </div>
-    <button onclick="event.stopPropagation();showExerciseDetailModal(${di},${ei})" title="Hareket detayı (GIF, geçmiş, grafik, rekorlar)" style="background:none;border:1px solid var(--border);border-radius:6px;color:var(--muted);padding:5px 6px;cursor:pointer;flex-shrink:0;line-height:0;display:flex;align-items:center;font-size:12px">ℹ️</button>
-    <button onclick="event.stopPropagation();copyExerciseInfo(${di},${ei},this)" title="Hareket adını kopyala" style="background:none;border:1px solid var(--border);border-radius:6px;color:var(--muted);padding:5px 6px;cursor:pointer;flex-shrink:0;line-height:0;display:flex;align-items:center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>
-    ${canEdit()?`<button onclick="event.stopPropagation();delEx(${di},${ei})" title="Egzersizi sil" style="background:none;border:1px solid var(--border);border-radius:6px;color:#ff5c38;padding:5px 6px;cursor:pointer;flex-shrink:0;line-height:0;display:flex;align-items:center">🗑</button>`:''}
-    <div class="expand-arr">⌄</div>
+    <div class="ex-header-actions">
+      <div class="ex-meta">
+        <div class="meta-pill${comp?' done-pill':''}" id="mp_${di}_${ei}">${done}/${ex.sets}</div>
+        <div class="meta-pill">${ex.reps}×${ex.sets}</div>
+      </div>
+      <button onclick="event.stopPropagation();showExerciseDetailModal(${di},${ei})" title="Hareket detayı (GIF, geçmiş, grafik, rekorlar)" style="background:none;border:1px solid var(--border);border-radius:6px;color:var(--muted);padding:5px 6px;cursor:pointer;flex-shrink:0;line-height:0;display:flex;align-items:center;font-size:12px">ℹ️</button>
+      <button onclick="event.stopPropagation();copyExerciseInfo(${di},${ei},this)" title="Hareket adını kopyala" style="background:none;border:1px solid var(--border);border-radius:6px;color:var(--muted);padding:5px 6px;cursor:pointer;flex-shrink:0;line-height:0;display:flex;align-items:center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>
+      ${canEdit()?`<button onclick="event.stopPropagation();delEx(${di},${ei})" title="Egzersizi sil" style="background:none;border:1px solid var(--border);border-radius:6px;color:#ff5c38;padding:5px 6px;cursor:pointer;flex-shrink:0;line-height:0;display:flex;align-items:center">🗑</button>`:''}
+    </div>
   </div>
   <div class="set-area">
     ${gifHtml}
