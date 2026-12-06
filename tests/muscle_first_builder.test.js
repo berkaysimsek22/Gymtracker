@@ -241,5 +241,97 @@ console.log('== addMuscleFirstExerciseToDay ==');
   });
 }
 
+console.log('== scheduledExerciseInfo / openMuscleExercisePicker: zaten eklenmiş hareketler gösterilir ==');
+{
+  // Kullanıcı isteği: "Eklediklerini de göstersin" - hareket listesinde
+  // zaten _woSchedule'a eklenmiş olanların yanında hangi gün(ler)e, kaç set
+  // eklendiği görünsün, kullanıcı "bunu eklemiş miydim?" diye hatırlamak
+  // zorunda kalmasın.
+  const parts = [
+    extractConst('EXERCISE_DB'),
+    extractConst('EXERCISE_TIER_ORDER'),
+    extractConst('EXERCISE_TIER_COLORS'),
+    extractConst('GROUP_TO_EXDB_TAG'),
+    extractConst('ANALYSIS_MUSCLE_GROUPS'),
+    extractConst('COMPOUND_EXERCISE_NAMES'),
+    extractConst('ISOLATION_EXERCISE_NAMES'),
+    extractFunction('isCompoundExercise'),
+    extractFunction('sortExercisesCompoundFirst'),
+    'let customExerciseDB = [];',
+    extractFunction('allExerciseDb'),
+    extractFunction('exercisesForMuscleGroup'),
+    extractFunction('normalizeExName'),
+    extractFunction('scheduledExerciseInfo'),
+    extractFunction('openMuscleExercisePicker'),
+  ].join('\n');
+
+  function makeFakeDoc() {
+    const modal = { id: '', innerHTML: '', style: {}, onclick: null, remove: () => {} };
+    let created = false;
+    return {
+      _modal: modal,
+      // İlk çağrı (fonksiyonun başındaki temizlik) henüz oluşturulmamış
+      // modal'ı null olarak görmeli (?.remove() hiç çağrılmaz) - oluşturma
+      // sonrası (document.body.appendChild sonrası aramalar) gerçek modal'ı
+      // döner, gerçek DOM'daki "id ile bul" davranışının AYNI taklidi.
+      getElementById: (id) => (id === 'mfExModal' && created ? modal : null),
+      createElement: () => { created = true; return modal; },
+      body: { appendChild: () => {} },
+    };
+  }
+
+  function run(schedule) {
+    const doc = makeFakeDoc();
+    const win = {};
+    const factory = new Function(
+      'document', 'window', '_woSchedule', 'MUSCLE_GROUP_ICONS',
+      parts + '\nreturn openMuscleExercisePicker;'
+    );
+    const openMuscleExercisePicker = factory(doc, win, schedule, {});
+    return { openMuscleExercisePicker, doc, win };
+  }
+
+  test('hiçbir yere eklenmemiş bir kas grubunda hiçbir "✓ Eklendi" göstergesi çıkmaz', () => {
+    const { openMuscleExercisePicker, doc } = run([{ day: 'Pazartesi', type: 'full', name: 'Gün', exercises: [] }]);
+    openMuscleExercisePicker('pectoral');
+    assert.ok(!doc._modal.innerHTML.includes('Eklendi'));
+  });
+
+  test('zaten bir güne eklenmiş hareketin yanında "✓ Eklendi: <gün> (<set> set)" gösterilir', () => {
+    const schedule = [
+      { day: 'Pazartesi', type: 'full', name: 'Gün A', exercises: [{ name: 'Incline Bench Press', muscle: 'Göğüs', sets: 4, reps: '8-10', restSec: 90 }] },
+      { day: 'Çarşamba', type: 'full', name: 'Gün B', exercises: [] },
+    ];
+    const { openMuscleExercisePicker, doc } = run(schedule);
+    openMuscleExercisePicker('pectoral');
+    assert.ok(doc._modal.innerHTML.includes('✓ Eklendi: Pazartesi (4 set)'), 'Pazartesi/4 set bilgisi görünmeli');
+  });
+
+  test('aynı hareket BİRDEN FAZLA güne eklenmişse hepsi listelenir', () => {
+    const ex = { name: 'Incline Bench Press', muscle: 'Göğüs', sets: 3, reps: '8-10', restSec: 90 };
+    const schedule = [
+      { day: 'Pazartesi', type: 'full', name: 'Gün A', exercises: [{ ...ex, sets: 3 }] },
+      { day: 'Perşembe', type: 'full', name: 'Gün B', exercises: [{ ...ex, sets: 5 }] },
+    ];
+    const { openMuscleExercisePicker, doc } = run(schedule);
+    openMuscleExercisePicker('pectoral');
+    assert.ok(doc._modal.innerHTML.includes('Pazartesi (3 set)'));
+    assert.ok(doc._modal.innerHTML.includes('Perşembe (5 set)'));
+  });
+
+  test('isim büyük/küçük harf veya boşluk farkına rağmen eşleşir (normalizeExName)', () => {
+    const schedule = [{ day: 'Pazartesi', type: 'full', name: 'Gün A', exercises: [{ name: '  incline BENCH press  ', muscle: 'Göğüs', sets: 4, reps: '8-10', restSec: 90 }] }];
+    const { openMuscleExercisePicker, doc } = run(schedule);
+    openMuscleExercisePicker('pectoral');
+    assert.ok(doc._modal.innerHTML.includes('✓ Eklendi'));
+  });
+
+  test('scheduledExerciseInfo: _woSchedule boş/null ise hata fırlatmaz, boş obje döner', () => {
+    const factory = new Function('_woSchedule', extractFunction('normalizeExName') + '\n' + extractFunction('scheduledExerciseInfo') + '\nreturn scheduledExerciseInfo;');
+    assert.deepStrictEqual(factory(null)(), {});
+    assert.deepStrictEqual(factory([])(), {});
+  });
+}
+
 console.log(`\n${passed} geçti, ${failed} başarısız.`);
 if (failed > 0) process.exit(1);
