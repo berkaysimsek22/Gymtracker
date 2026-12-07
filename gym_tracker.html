@@ -2218,7 +2218,7 @@ async function renderDashTodayCard(){
     day.exercises.forEach((ex,ei)=>{
       const g = dashMuscleRegion(ex.muscle);
       if(!groupMap[g]) groupMap[g] = {sets:0, exIdxs:[]};
-      groupMap[g].sets += parseInt(ex.sets)||0;
+      groupMap[g].sets += workingSetCount(ex);
       groupMap[g].exIdxs.push(ei);
     });
     const groups = Object.entries(groupMap).map(([name,info])=>({name, ...info})).sort((a,b)=>b.sets-a.sets);
@@ -3379,7 +3379,7 @@ function reportWeeklyMuscleSets(days){
     if(day.type!=='full') return;
     (day.exercises||[]).forEach(ex=>{
       const m = reportPrimaryMuscle(ex.muscle);
-      totals[m] = (totals[m]||0) + (parseInt(ex.sets)||0);
+      totals[m] = (totals[m]||0) + workingSetCount(ex);
     });
   });
   return totals;
@@ -6764,6 +6764,12 @@ function generateCustomSplit(daysPerWeek, priority){
 
 let _customBuilderDays = 4;
 let _customBuilderPriority = 'equal';
+// Kullanıcı isteği ("Kendi split'imi oluştur akışında da başta sorsun") -
+// Kas Grubu Bazlı Oluştur'daki (_mfBuilderScheme) AYNI tek-seferlik soru,
+// burada da gün sayısı/öncelik gibi ekranın kendi inline buton diziniyle
+// (modal DEĞİL, bu ekranın kurulu dili) soruluyor. "Şablon Oluştur"
+// basılınca previewCustomSplit() üretilen TÜM hareketleri bu şemayla kurar.
+let _customBuilderScheme = 'standard';
 function renderCustomSplitBuilder(){
   const el = document.getElementById('woContent');
   if(!el) return;
@@ -6783,6 +6789,16 @@ function renderCustomSplitBuilder(){
       <div style="font-size:11px;color:var(--muted);margin-top:2px">${p.d}</div>
     </button>`;
   }).join('');
+  const schemeOpts = [
+    {id:'standard', label:'📋 Standart', d:'Havuzdaki önerilen set/tekrar aynen kullanılır.'},
+    {id:'failure', label:'🔥 To Failure', d:'Her hareket ısınma + 2 working set (8, 5 tekrar) - ikinci set failure\'a kadar.'},
+  ].map(s=>{
+    const active = _customBuilderScheme===s.id;
+    return `<button onclick="_customBuilderScheme='${s.id}';renderCustomSplitBuilder()" style="width:100%;text-align:left;padding:12px 14px;border-radius:10px;border:1px solid ${active?'var(--acc4)':'var(--border)'};background:${active?'rgba(232,93,4,.12)':'var(--surface)'};cursor:pointer">
+      <div style="font-weight:700;font-size:13px;color:${active?'var(--acc4)':'var(--text)'}">${s.label}</div>
+      <div style="font-size:11px;color:var(--muted);margin-top:2px">${s.d}</div>
+    </button>`;
+  }).join('');
   el.innerHTML = `<button class="btn btn-outline btn-sm" style="margin-bottom:12px" onclick="renderWoSplit(document.getElementById('woContent'))">← Split Listesi</button>
     <h3 style="font-family:'Inter',sans-serif;font-weight:700;font-size:24px;letter-spacing:.5px">🛠 Kendi Split'imi Oluştur</h3>
     <p style="font-size:11px;color:var(--muted);margin:4px 0 16px;line-height:1.6">Gün sayısını ve önceliğini seç — en iyi hareketlerden bir başlangıç şablonu oluşturalım. Uyguladıktan sonra hareket ekleyip çıkararak, kas grubu analizine bakarak tamamen kendi programına dönüştür.</p>
@@ -6790,6 +6806,8 @@ function renderCustomSplitBuilder(){
     <div style="display:flex;gap:8px;margin-bottom:18px">${dayOpts}</div>
     <div style="font-size:10px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);margin-bottom:8px">Öncelik</div>
     <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:20px">${prioOpts}</div>
+    <div style="font-size:10px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);margin-bottom:8px">Set Şeması</div>
+    <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:20px">${schemeOpts}</div>
     <button class="btn btn-acc" style="width:100%" onclick="previewCustomSplit()">Şablon Oluştur →</button>
     <div style="text-align:center;margin:14px 0;font-size:10px;color:var(--muted)">veya</div>
     <button class="btn btn-outline" style="width:100%" onclick="startMuscleFirstBuilder()">🎯 Kas Grubu Bazlı Oluştur</button>
@@ -6798,6 +6816,13 @@ function renderCustomSplitBuilder(){
 
 function previewCustomSplit(){
   _woSchedule = generateCustomSplit(_customBuilderDays, _customBuilderPriority);
+  if(_customBuilderScheme==='failure'){
+    _woSchedule.forEach(day=>{
+      if(!day.exercises) return;
+      day.exercises = day.exercises.map(ex=>buildPickedExercise(ex, 'failure'));
+      syncWarmupAdjacency(day);
+    });
+  }
   const prioLabel = {equal:'Upper/Lower Eşit', upper:'Upper Öncelik', leg:'Leg Önceliği'}[_customBuilderPriority];
   _woSplitMeta = {id:'custom', name:"Kendi Split'im", tagline:`${_customBuilderDays} gün/hafta · ${prioLabel} · bir güne dokun, "✏️ Düzenle" ile hareket ekleyip çıkararak kendine göre düzenle.`, isCustom:true};
   _woShowAlt = false;
@@ -7389,6 +7414,18 @@ function syncWarmupAdjacency(day){
       ex.reps = ex.setsDef.map(s=>s.reps).join(',');
     }
   });
+}
+// ex.sets, ekranda kaç set satırı render edileceğini/kaçının işaretlenmesi
+// gerektiğini belirler (bkz. buildExCard, ısınma seti de FİİLEN yapılıp
+// işaretlenir) - bu yüzden ısınma dahil tüm setleri sayar. Ama kas HACMİ
+// (Etkili Hacim, Çalışan Kaslar, haftalık rapor vb.) için kullanıcı isteği
+// ("Isınma setlerini setten saymayalım") üzerine ısınma ARTIK hacme
+// KATILMIYOR - setsDef varsa sadece 'working' tipindekiler sayılır, yoksa
+// (eski/Standart hareketler, ısınma kavramı yok) ex.sets aynen kullanılır.
+function workingSetCount(ex){
+  if(!ex) return 0;
+  if(ex.setsDef) return ex.setsDef.filter(s=>s.type!=='warmup').length;
+  return parseInt(ex.sets)||0;
 }
 
 // Kullanıcı "▲"/"▼" ile ELLE sıra değiştirdiğinde - otomatik compound-önce
@@ -7984,7 +8021,7 @@ function programWeeklyEntries(schedule){
     day.exercises.forEach(ex=>{
       if(!ex || !ex.name) return;
       if(!sums[ex.name]) sums[ex.name] = {sets:0, muscle:ex.muscle||''};
-      sums[ex.name].sets += (parseInt(ex.sets)||0);
+      sums[ex.name].sets += workingSetCount(ex);
     });
   });
   return Object.entries(sums).map(([name,v])=>({name, sets:v.sets, muscle:v.muscle}));
@@ -8007,6 +8044,10 @@ async function computeActualWeeklyEffectiveVolume(userId, coef){
     if(!doneAt||doneAt<monday||doneAt>=nextMonday) return;
     const ex=prog[row.day_index%7]?.exercises?.[row.exercise_index];
     if(!ex || !ex.name) return;
+    // Isınma seti (setsDef[row.set_index].type==='warmup') hacme katılmaz -
+    // bkz. workingSetCount. setsDef yoksa (Standart hareket) her loglanan
+    // set zaten working'tir.
+    if(ex.setsDef && ex.setsDef[row.set_index] && ex.setsDef[row.set_index].type==='warmup') return;
     if(!sums[ex.name]) sums[ex.name] = {sets:0, muscle:ex.muscle||''};
     sums[ex.name].sets += 1;
   });
@@ -8931,7 +8972,7 @@ function computeDayMuscleBreakdown(day){
   };
   day.exercises.forEach(ex=>{
     const exName=(ex.name||'').toLowerCase().trim();
-    const sets=parseInt(ex.sets)||0;
+    const sets=workingSetCount(ex);
     const displayName=ex.name||'';
     // Tam isim eslesmesi HER ZAMAN once denenir - tek gecişli bir find()
     // (hepsi tek OR kosulu) array'de daha ONCE duran kisa/genel bir ismin

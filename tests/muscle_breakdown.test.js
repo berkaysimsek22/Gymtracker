@@ -55,6 +55,7 @@ const parts = [
   extractConst('EXDB_TAG_TO_GROUP'),
   extractConst('GROUP_TO_EXDB_TAG'),
   extractFunction('classifyExerciseMuscles'),
+  extractFunction('workingSetCount'),
   extractFunction('computeDayMuscleBreakdown'),
   extractFunction('computeWeekMuscleBreakdown'),
   extractFunction('_woEx'),
@@ -83,19 +84,19 @@ const upperA = ul.schedule.find(d => d.name === 'Upper A');
 
 console.log('== computeDayMuscleBreakdown Türkçe etiket düzeltmesi ==');
 
-test('Göğüs (chest): Incline Barbell Bench Press (5 set) + Cable Fly (3 set) = 8, sadece Cable Fly\'ın 3 seti değil', () => {
+test('Göğüs (chest): Incline Barbell Bench Press (4 working set) + Cable Fly (3 set) = 7, ısınma seti hacme katılmaz', () => {
   const { muscleSets, muscleExercises } = computeDayMuscleBreakdown(upperA);
-  assert.strictEqual(muscleSets.chest, 8, 'chest toplam set sayısı yanlış - bench press hâlâ sayılmıyor olabilir');
+  assert.strictEqual(muscleSets.chest, 7, 'chest toplam set sayısı yanlış - bench press hâlâ sayılmıyor olabilir');
   const chestExNames = [...(muscleExercises.chest || new Map()).keys()];
   assert.ok(chestExNames.includes('Incline Barbell Bench Press'), 'Incline Barbell Bench Press chest listesinde değil');
   assert.ok(chestExNames.includes('Cable Fly'), 'Cable Fly chest listesinde değil');
-  assert.strictEqual(muscleExercises.chest.get('Incline Barbell Bench Press'), 5);
+  assert.strictEqual(muscleExercises.chest.get('Incline Barbell Bench Press'), 4);
   assert.strictEqual(muscleExercises.chest.get('Cable Fly'), 3);
 });
 
 test('Sırt (lat+mid_back): Pull-Up/Lat Pulldown + Chest Supported Row + Face Pull doğru sayılıyor', () => {
   const { muscleSets } = computeDayMuscleBreakdown(upperA);
-  assert.strictEqual(muscleSets.lat, 4); // Pull-Up / Lat Pulldown: 1 ısınma + 3 working
+  assert.strictEqual(muscleSets.lat, 3); // Pull-Up / Lat Pulldown: 3 working (ısınma hariç)
   // Chest Supported Row (3) + Face Pull (2) - Face Pull'un EXERCISE_DB kaydı
   // (muscles:['rear_delt','mid_back']) zaten trapezius'u da ikincil olarak
   // etiketliyor, bu satır benim düzeltmemden bağımsız, EXERCISE_DB'nin
@@ -110,8 +111,8 @@ test('Omuz (Arka) / rear_delt: Face Pull doğru sayılıyor (Türkçe "Omuz (Ark
 
 test('Haftalık (computeWeekMuscleBreakdown) de aynı düzeltmeyi kullanıyor - chest haftalık toplamda da doğru', () => {
   const { muscleSets } = computeWeekMuscleBreakdown(ul.schedule);
-  // Upper A (8) + Upper B: Incline DB Press (4, exact EXERCISE_DB eşleşmesi) = 12
-  assert.strictEqual(muscleSets.chest, 12);
+  // Upper A (7) + Upper B: Incline DB Press (3 working, exact EXERCISE_DB eşleşmesi) = 10
+  assert.strictEqual(muscleSets.chest, 10);
 });
 
 console.log(`\n${passed} geçti, ${failed} başarısız.`);

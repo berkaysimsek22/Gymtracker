@@ -72,6 +72,7 @@ const parts = [
   extractFunction('lookupEffectiveMuscleMap'),
   extractFunction('addEffectiveSets'),
   extractFunction('computeEffectiveMuscleVolume'),
+  extractFunction('workingSetCount'),
   extractFunction('programWeeklyEntries'),
   extractFunction('computePlannedEffectiveMuscleVolume'),
   extractFunction('getEffectiveVolumeSettings'),
@@ -227,17 +228,19 @@ test('addEffectiveSets çalışma zamanında da aynı kası iki kez saymaz (data
 });
 
 console.log('== Gerçek Upper/Lower split üzerinden entegrasyon testi (programWeeklyEntries) ==');
-test('haftalık planlanan effective hacim - quad/glute/hamstring/biceps/triceps (coef=0.5, ısınma setleri dahil)', () => {
-  // Isınma setleri de _woExDetailed'in (Berkay's Split ile AYNI) yerleşik
-  // davranışı gereği ex.sets'e dahil olduğu için direct/indirect sayıları
-  // ısınma eklenen hareketlerde +1 artar (bkz. tests/apply_split_day.test.js
-  // ve bu dosyadaki "ısınma seti eklenen hareketlerde..." testi).
+test('haftalık planlanan effective hacim - quad/glute/hamstring/biceps/triceps (coef=0.5, ısınma setleri HACME KATILMAZ)', () => {
+  // Kullanıcı isteği ("Isınma setlerini setten saymayalım") üzerine
+  // workingSetCount artık ısınma setini (setsDef[0].type==='warmup') hacme
+  // hiç katmıyor - _woWarm ile eklenen ısınma seti ex.sets'te hâlâ var
+  // (ekranda işaretlenebilir) ama buradaki direct/indirect sayılarına
+  // YANSIMAZ (bkz. tests/apply_split_day.test.js - orada ex.sets/ekran
+  // davranışı hâlâ ısınma dahil test ediliyor, o DEĞİŞMEDİ).
   const r = computePlannedEffectiveMuscleVolume(ul.schedule, 0.5);
-  assert.strictEqual(r.quad.direct, 14); assert.strictEqual(r.quad.indirect, 3); assert.strictEqual(r.quad.effective, 15.5);
-  assert.strictEqual(r.glute.direct, 7); assert.strictEqual(r.glute.indirect, 16); assert.strictEqual(r.glute.effective, 15);
-  assert.strictEqual(r.hamstring.direct, 12); assert.strictEqual(r.hamstring.indirect, 0); assert.strictEqual(r.hamstring.effective, 12);
-  assert.strictEqual(r.biceps.direct, 10); assert.strictEqual(r.biceps.indirect, 14); assert.strictEqual(r.biceps.effective, 17);
-  assert.strictEqual(r.triceps.direct, 6); assert.strictEqual(r.triceps.indirect, 13); assert.strictEqual(r.triceps.effective, 12.5);
+  assert.strictEqual(r.quad.direct, 12); assert.strictEqual(r.quad.indirect, 3); assert.strictEqual(r.quad.effective, 13.5);
+  assert.strictEqual(r.glute.direct, 6); assert.strictEqual(r.glute.indirect, 13); assert.strictEqual(r.glute.effective, 12.5);
+  assert.strictEqual(r.hamstring.direct, 10); assert.strictEqual(r.hamstring.indirect, 0); assert.strictEqual(r.hamstring.effective, 10);
+  assert.strictEqual(r.biceps.direct, 8); assert.strictEqual(r.biceps.indirect, 12); assert.strictEqual(r.biceps.effective, 14);
+  assert.strictEqual(r.triceps.direct, 6); assert.strictEqual(r.triceps.indirect, 10); assert.strictEqual(r.triceps.effective, 11);
 });
 
 test('Upper B\'de Barbell Row yerine Seated Row kullanılıyor ve aynı rhomboid/biceps/rear_delt eşlemesine sahip', () => {
@@ -251,7 +254,7 @@ test('Upper B\'de Barbell Row yerine Seated Row kullanılıyor ve aynı rhomboid
 
 test('exercises dökümü doğru egzersizleri listeliyor (kas kartına dokunma -> katkı listesi, acceptance #8)', () => {
   const r = computePlannedEffectiveMuscleVolume(ul.schedule, 0.5);
-  assert.strictEqual(r.quad.exercises['Squat'].direct, 5);
+  assert.strictEqual(r.quad.exercises['Squat'].direct, 4);
   assert.strictEqual(r.quad.exercises['Walking Lunge'].indirect, 3);
   assert.ok(!r.quad.exercises['Walking Lunge'].direct || r.quad.exercises['Walking Lunge'].direct === 0);
 });
