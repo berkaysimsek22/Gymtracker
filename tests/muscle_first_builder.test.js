@@ -222,18 +222,18 @@ console.log('== addMuscleFirstExerciseToDay ==');
     const h = makeHarness(schedule, { name: 'Squat' });
     assert.doesNotThrow(() => h.addMuscleFirstExerciseToDay(5));
   });
-  test('"failure" şeması: ısınma (10 tekrar) + 8-6-4 working set, son iki set failure notu', () => {
+  test('"failure" şeması: ısınma (10 tekrar) + 8-5 working set (2 working set), ikinci set failure notu', () => {
     const schedule = [{ day: 'Pazartesi', type: 'full', name: 'Antrenman', exercises: [] }];
     const h = makeHarness(schedule, { name: 'Bench Press', muscle: 'Göğüs', restSec: 120 }, 'failure');
     h.addMuscleFirstExerciseToDay(0);
     const added = schedule[0].exercises[0];
     assert.strictEqual(added.warmup, true);
-    assert.deepStrictEqual(added.setsDef.map(s => s.reps), ['10', '8', '6', '4']);
+    assert.deepStrictEqual(added.setsDef.map(s => s.reps), ['10', '8', '5']);
     assert.strictEqual(added.setsDef[0].type, 'warmup');
-    assert.deepStrictEqual(added.setsDef.slice(1).map(s => s.type), ['working', 'working', 'working']);
-    assert.strictEqual(added.sets, 4);
-    assert.strictEqual(added.reps, '10,8,6,4');
-    assert.ok(/son iki set/i.test(added.tip), 'tip "son iki set...failure" mantığını içermeli');
+    assert.deepStrictEqual(added.setsDef.slice(1).map(s => s.type), ['working', 'working']);
+    assert.strictEqual(added.sets, 3);
+    assert.strictEqual(added.reps, '10,8,5');
+    assert.ok(/ikinci set/i.test(added.tip), 'tip "ikinci set...failure" mantığını içermeli');
     assert.strictEqual(added.restSec, 120);
   });
   test('"standard" şeması (ya da şema verilmezse) eski davranış aynen korunur', () => {
@@ -244,6 +244,72 @@ console.log('== addMuscleFirstExerciseToDay ==');
     assert.strictEqual(added.sets, 5);
     assert.strictEqual(added.reps, '5');
     assert.strictEqual(added.setsDef, undefined);
+  });
+}
+
+console.log("== showMfBuilderSchemeModal / chooseMfBuilderScheme: split başında BİR KERE sorulan şema ==");
+{
+  // Kullanıcı isteği: "Failure mı standart mı olduğunu başında sor, ona göre
+  // setleri koy" - önceden her hareket eklenirken AYRI AYRI "Standart"/"To
+  // Failure" soruluyordu (bkz. openMuscleExercisePicker testleri). Artık
+  // "Kas Grubu Bazlı Oluştur"a girerken BİR KERE soruluyor (_mfBuilderScheme),
+  // split boyunca hep o şema kullanılıyor - rozetten istenirse değiştirilebilir.
+  function makeFakeDoc() {
+    const schemeModal = { id: '', innerHTML: '', style: {}, remove: () => {} };
+    let schemeCreated = false;
+    return {
+      _schemeModal: schemeModal,
+      getElementById: (id) => (id === 'mfSchemeModal' && schemeCreated ? schemeModal : null),
+      createElement: () => { schemeCreated = true; return schemeModal; },
+      body: { appendChild: () => {} },
+    };
+  }
+
+  function makeHarness() {
+    const doc = makeFakeDoc();
+    const renderCalls = [];
+    const factory = new Function(
+      'document', 'renderMuscleFirstBuilder', 'buildBlankScheduleForDays',
+      `let _woSchedule, _woSplitMeta, _woShowAlt, _woPreviewEditMode, _customBuilderDays;
+      ${extractFunction('startMuscleFirstBuilder')}
+      let _mfBuilderScheme = 'standard';
+      ${extractFunction('showMfBuilderSchemeModal')}
+      ${extractFunction('chooseMfBuilderScheme')}
+      return { startMuscleFirstBuilder, showMfBuilderSchemeModal, chooseMfBuilderScheme, getScheme: () => _mfBuilderScheme };`
+    );
+    const api = factory(
+      doc,
+      (...args) => renderCalls.push(args),
+      (days) => ({ _blankFor: days })
+    );
+    return { ...api, doc, renderCalls };
+  }
+
+  test('startMuscleFirstBuilder, render ETMEDEN ÖNCE şema modalını açar (render henüz çağrılmaz)', () => {
+    const h = makeHarness();
+    h.startMuscleFirstBuilder();
+    assert.strictEqual(h.renderCalls.length, 0, 'şema seçilmeden önce split ekranı render edilmemeli');
+    assert.ok(h.doc._schemeModal.innerHTML.includes('To Failure'), 'şema modalı DOM\'a eklenmiş olmalı');
+  });
+
+  test('chooseMfBuilderScheme("failure"): şema kaydedilir, modal kapanır, split ekranı render edilir', () => {
+    const h = makeHarness();
+    h.startMuscleFirstBuilder();
+    h.chooseMfBuilderScheme('failure');
+    assert.strictEqual(h.getScheme(), 'failure');
+    assert.strictEqual(h.renderCalls.length, 1, 'şema seçilince split ekranı TAM OLARAK bir kere render edilmeli');
+  });
+
+  test('chooseMfBuilderScheme("standard"): varsayılan şema olarak kaydedilir', () => {
+    const h = makeHarness();
+    h.chooseMfBuilderScheme('standard');
+    assert.strictEqual(h.getScheme(), 'standard');
+  });
+
+  test('chooseMfBuilderScheme(undefined): güvenli varsayılan olarak "standard"a düşer', () => {
+    const h = makeHarness();
+    h.chooseMfBuilderScheme(undefined);
+    assert.strictEqual(h.getScheme(), 'standard');
   });
 }
 
@@ -289,14 +355,14 @@ console.log('== scheduledExerciseInfo / openMuscleExercisePicker: zaten eklenmi�
     };
   }
 
-  function run(schedule) {
+  function run(schedule, pickerContext, builderScheme) {
     const doc = makeFakeDoc();
     const win = {};
     const factory = new Function(
-      'document', 'window', '_woSchedule', 'MUSCLE_GROUP_ICONS',
+      'document', 'window', '_woSchedule', 'MUSCLE_GROUP_ICONS', '_mfPickerContext', '_mfBuilderScheme',
       parts + '\nreturn openMuscleExercisePicker;'
     );
-    const openMuscleExercisePicker = factory(doc, win, schedule, {});
+    const openMuscleExercisePicker = factory(doc, win, schedule, {}, pickerContext || 'builder', builderScheme || 'standard');
     return { openMuscleExercisePicker, doc, win };
   }
 
@@ -333,6 +399,25 @@ console.log('== scheduledExerciseInfo / openMuscleExercisePicker: zaten eklenmi�
     const { openMuscleExercisePicker, doc } = run(schedule);
     openMuscleExercisePicker('pectoral');
     assert.ok(doc._modal.innerHTML.includes('✓ Eklendi'));
+  });
+
+  test('"builder" bağlamında (Kas Grubu Bazlı Oluştur) TEK "➕ Ekle" butonu çıkar, seçili şema kullanılır', () => {
+    const schedule = [{ day: 'Pazartesi', type: 'full', name: 'Gün', exercises: [] }];
+    const { openMuscleExercisePicker, doc } = run(schedule, 'builder', 'failure');
+    openMuscleExercisePicker('pectoral');
+    assert.ok(doc._modal.innerHTML.includes('➕ Ekle'), '"➕ Ekle" butonu görünmeli');
+    assert.ok(!doc._modal.innerHTML.includes('>Standart<'), 'builder bağlamında ayrı "Standart" butonu OLMAMALI');
+    assert.ok(!doc._modal.innerHTML.includes('🔥 To Failure'), 'builder bağlamında ayrı "To Failure" butonu OLMAMALI');
+    assert.ok(doc._modal.innerHTML.includes("pickMuscleFirstExercise(0,'failure')"), "seçili şema (failure) butona gömülü olmalı");
+  });
+
+  test('"dayDetail" bağlamında (Gün Detayı > Kas Grubuna Göre Ekle) hâlâ İKİ ayrı buton çıkar', () => {
+    const schedule = [{ day: 'Pazartesi', type: 'full', name: 'Gün', exercises: [] }];
+    const { openMuscleExercisePicker, doc } = run(schedule, 'dayDetail', 'failure');
+    openMuscleExercisePicker('pectoral');
+    assert.ok(doc._modal.innerHTML.includes('>Standart<'), 'dayDetail bağlamında "Standart" butonu olmalı');
+    assert.ok(doc._modal.innerHTML.includes('🔥 To Failure'), 'dayDetail bağlamında "To Failure" butonu olmalı');
+    assert.ok(!doc._modal.innerHTML.includes('➕ Ekle'), 'dayDetail bağlamında tekli "➕ Ekle" butonu OLMAMALI');
   });
 
   test('scheduledExerciseInfo: _woSchedule boş/null ise hata fırlatmaz, boş obje döner', () => {
