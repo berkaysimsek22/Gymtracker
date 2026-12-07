@@ -7001,6 +7001,7 @@ function addMuscleFirstExerciseToDay(dayIdx){
   if(!ex || !day) return;
   day.exercises.push(buildPickedExercise(ex, window._mfPendingScheme));
   sortExercisesCompoundFirst(day.exercises);
+  syncWarmupAdjacency(day);
   document.getElementById('mfDayModal')?.remove();
   window._mfPendingExercise = null;
   window._mfPendingScheme = 'standard';
@@ -7313,6 +7314,57 @@ function sortExercisesCompoundFirst(exercises){
   exercises.push(...compounds, ...isolations);
 }
 
+// Hazır splitlerde (bkz. tests/split_warmup_rule.test.js, add_warmups.js)
+// tek seferlik uygulanan "takip eden hareket AYNI kas kategorisiyse ısınma
+// koyma" kuralının CANLI/tekrar-çalıştırılabilir hâli - "Kas Grubu Bazlı
+// Oluştur"daki "🔥 To Failure" akışı her hareketi TEK TEK eklediği için
+// (ör. Hip Thrust sonrası Romanian Deadlift, ikisi de glute) her biri kendi
+// ısınmasını alıyordu. Ekle/sil/elle sıralama sonrası günün SON haline göre
+// tam baştan hesaplanır (idempotent) - böylece hem artık gereksiz olan bir
+// ısınma kaldırılır hem de sıralama/silme yüzünden yeniden gerekli olan bir
+// ısınma geri eklenir.
+const WARMUP_EXCLUDE_NAMES = new Set(['Plank','Cable Crunch','Hanging Leg Raise','Wrist Roller']);
+function exerciseCategoryFor(muscleStr){
+  const first = (muscleStr||'').split(/[·(]/)[0].trim().toLowerCase();
+  if(/göğüs|pectoral|chest/.test(first)) return 'chest';
+  if(/trapez|traps/.test(first)) return 'traps';
+  if(/sırt|latissimus|rhomboid|mid back|^lat$/.test(first)) return 'back';
+  if(/omuz|deltoid|delt/.test(first)) return 'shoulder';
+  if(/biceps/.test(first)) return 'biceps';
+  if(/triceps/.test(first)) return 'triceps';
+  if(/brachialis|ön kol|forearm|brachioradialis/.test(first)) return 'forearm';
+  if(/quad/.test(first)) return 'quad';
+  if(/hamstring/.test(first)) return 'hamstring';
+  if(/glute/.test(first)) return 'glute';
+  if(/baldır|calf|gastrocnemius|soleus/.test(first)) return 'calf';
+  if(/karın|abs|core/.test(first)) return 'abs';
+  return 'other:'+first;
+}
+function syncWarmupAdjacency(day){
+  if(!day || !day.exercises) return;
+  let lastCat = null;
+  day.exercises.forEach(ex=>{
+    if(WARMUP_EXCLUDE_NAMES.has(ex.name)) return;
+    const cat = exerciseCategoryFor(ex.muscle);
+    const needsWarmup = lastCat===null || cat!==lastCat;
+    lastCat = cat;
+    if(!ex.setsDef) return; // "Standart" şemalı hareketler hiç ısınma almaz, dokunma
+    const hasWarmup = ex.setsDef[0] && ex.setsDef[0].type==='warmup';
+    if(needsWarmup && !hasWarmup){
+      const firstWorking = ex.setsDef.find(s=>s.type!=='warmup');
+      const wr = firstWorking ? String((parseInt(firstWorking.reps)||8)+2) : '10';
+      ex.setsDef = [{reps:wr, type:'warmup', effort:'warmup'}, ...ex.setsDef];
+    } else if(!needsWarmup && hasWarmup){
+      ex.setsDef = ex.setsDef.slice(1);
+    }
+    if(ex.setsDef.length){
+      ex.warmup = ex.setsDef[0].type==='warmup';
+      ex.sets = ex.setsDef.length;
+      ex.reps = ex.setsDef.map(s=>s.reps).join(',');
+    }
+  });
+}
+
 // Kullanıcı "▲"/"▼" ile ELLE sıra değiştirdiğinde - otomatik compound-önce
 // sıralamayı (sortExercisesCompoundFirst) KASITLI OLARAK çağırmıyoruz, yoksa
 // kullanıcının kendi tercih ettiği sıra anında geri alınırdı. Ekle/sil hâlâ
@@ -7335,6 +7387,7 @@ function moveExInPreview(ei, dir){
   const target = ei + dir;
   if(target < 0 || target >= day.exercises.length) return;
   [day.exercises[ei], day.exercises[target]] = [day.exercises[target], day.exercises[ei]];
+  syncWarmupAdjacency(day);
   persistWoPreviewIfLive();
   showWoDayDetail(_woDayDetailIdx);
 }
@@ -7345,6 +7398,7 @@ function delExFromPreview(ei){
   if(!confirm(`"${day.exercises[ei].name}" silinsin mi?`)) return;
   day.exercises.splice(ei,1);
   sortExercisesCompoundFirst(day.exercises);
+  syncWarmupAdjacency(day);
   persistWoPreviewIfLive();
   showWoDayDetail(_woDayDetailIdx);
 }
@@ -7406,6 +7460,7 @@ function addExToPreview(){
     tip:document.getElementById('aef-tip')?.value.trim()||null
   });
   sortExercisesCompoundFirst(day.exercises);
+  syncWarmupAdjacency(day);
   persistWoPreviewIfLive();
   showWoDayDetail(_woDayDetailIdx);
 }
@@ -7421,6 +7476,7 @@ function addExerciseToDayDetailFromPicker(ex){
   day.exercises.push(buildPickedExercise(ex, window._mfPendingScheme));
   window._mfPendingScheme = 'standard';
   sortExercisesCompoundFirst(day.exercises);
+  syncWarmupAdjacency(day);
   persistWoPreviewIfLive();
   showWoDayDetail(_woDayDetailIdx);
 }
