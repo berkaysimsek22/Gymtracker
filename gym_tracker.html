@@ -4332,9 +4332,29 @@ async function removeSetFromEx(uid, di, ei){
 }
 
 
+// Gün başlığındaki Pazartesi..Pazar seçicisiyle bir günü BAŞKA bir haftanın
+// gününe taşımak - ESKİDEN sadece o slotun ".day" ETİKETİ değişiyordu,
+// haftalık grid hâlâ GERÇEK takvim indeksine göre çizildiği (renderWeekGrid)
+// için içerik hiç yer değiştirmiyor, sadece o günün başlığı artık YANLIŞ bir
+// gün adı gösteriyordu (ör. Salı sütununda "Çarşamba" yazması). Kullanıcı
+// isteği ("diğerlerini de kaydırsın") üzerine artık applyCustomSplit'teki
+// AYNI rotateScheduleToStartDay ile TÜM haftayı döndürüyor - bu günün
+// içeriği (egzersizler/tür/isim) hedef güne taşınırken aradaki/sonraki
+// günler de bir kayıp olmadan (dairesel) kayıyor.
 function changeDay(di, newDay){
   const uid = activeProfile().id;
-  programs[uid][di].day = newDay;
+  const targetIdx = CUSTOM_SPLIT_WEEK_DAYS.indexOf(newDay);
+  if(targetIdx===-1 || targetIdx===di) return;
+  // activeProgram() bir REFERANS döndürür (mutasyon için yeterli), ama
+  // rotateScheduleToStartDay YENİ bir dizi döndürdüğü için sonucu hangi
+  // kaynaktan (programs ya da alternan hafta ise altPrograms) geldiyse
+  // AYNI yere geri yazmak gerekiyor - aksi halde alternan B haftasındayken
+  // düzenleme hiç görünmeyen programs[uid]'e yazılır.
+  const usingAlt = !!(altPrograms[uid] && isAltWeek());
+  const rotated = rotateScheduleToStartDay(usingAlt ? altPrograms[uid] : programs[uid], di, targetIdx);
+  if(usingAlt) altPrograms[uid] = rotated; else programs[uid] = rotated;
+  curDay = targetIdx;
+  persistCurDay();
   saveProgram(uid);
   renderAll();
 }
