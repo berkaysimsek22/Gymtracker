@@ -104,9 +104,9 @@ test('Hip Thrust (glute, failure) + Romanian Deadlift (glute, failure): SADECE i
   syncWarmupAdjacency(day);
   assert.strictEqual(hasWarmup(day.exercises[0]), true, 'Hip Thrust ısınmayı korumalı');
   assert.strictEqual(hasWarmup(day.exercises[1]), false, 'RDL artık kendi ısınmasını almamalı');
-  assert.strictEqual(day.exercises[1].setsDef.length, 3, 'ısınma düşünce RDL 3 working sete inmeli');
-  assert.strictEqual(day.exercises[1].sets, 3);
-  assert.strictEqual(day.exercises[1].reps, '8,6,4');
+  assert.strictEqual(day.exercises[1].setsDef.length, 2, 'ısınma düşünce RDL 2 working sete inmeli');
+  assert.strictEqual(day.exercises[1].sets, 2);
+  assert.strictEqual(day.exercises[1].reps, '8,5');
 });
 
 test('Bench Press (chest, failure) + Hip Thrust (glute, failure): FARKLI kategori, ikisi de ısınma alır', () => {
@@ -129,8 +129,8 @@ test('Silme sonrası geri-ekleme: Hip Thrust silinince RDL artık İLK sırada -
   day.exercises.splice(0, 1); // Hip Thrust silindi, RDL artık ilk sırada
   syncWarmupAdjacency(day);
   assert.strictEqual(hasWarmup(day.exercises[0]), true, 'ilk sıraya geçen RDL ısınmasını geri almalı');
-  assert.strictEqual(day.exercises[0].sets, 4);
-  assert.strictEqual(day.exercises[0].reps, '10,8,6,4');
+  assert.strictEqual(day.exercises[0].sets, 3);
+  assert.strictEqual(day.exercises[0].reps, '10,8,5');
 });
 
 test('Aradaki "Standart" şemalı hareket (setsDef yok) zinciri bozar: Hip Thrust > Leg Press(quad) > RDL ikisi de ısınma alır', () => {

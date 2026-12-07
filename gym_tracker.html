@@ -6842,7 +6842,7 @@ function startMuscleFirstBuilder(){
   _woSplitMeta = {id:'custom', name:"Kendi Split'im", tagline:`${days} gün/hafta · kas grubuna dokunup hareket ekle, hazır olunca haftalık takvimden uygula.`, isCustom:true, fromMuscleFirst:true};
   _woShowAlt = false;
   _woPreviewEditMode = true;
-  renderMuscleFirstBuilder();
+  showMfBuilderSchemeModal();
 }
 function renderMuscleFirstBuilder(){
   const el = document.getElementById('woContent');
@@ -6868,6 +6868,7 @@ function renderMuscleFirstBuilder(){
   el.innerHTML = `<button class="btn btn-outline btn-sm" style="margin-bottom:12px" onclick="renderCustomSplitBuilder()">← Vazgeç</button>
     <h3 style="font-family:'Inter',sans-serif;font-weight:700;font-size:22px;letter-spacing:.5px">🎯 Kas Grubu Bazlı Oluştur</h3>
     <p style="font-size:11px;color:var(--muted);margin:4px 0 14px;line-height:1.6">Bir kas grubuna dokun, önerilen hareketlerden birini seç, hangi güne ekleneceğini seç. ${trainingDayCount} antrenman günü var, ${totalExercises} hareket eklendi.</p>
+    <button class="btn btn-outline btn-sm" style="width:100%;margin-bottom:12px" onclick="showMfBuilderSchemeModal()">${_mfBuilderScheme==='failure'?'🔥 To Failure':'📋 Standart'} şeması kullanılıyor · değiştir</button>
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px">${grid}</div>
     <button class="btn btn-outline btn-sm" style="width:100%;margin-bottom:8px" onclick="renderWoWeekTable()">📅 Haftalık Takvimden Düzenle</button>
     <button class="btn btn-acc" style="width:100%" ${totalExercises?'':'disabled'} onclick="applyCustomSplit()">🚀 Bu Split'i Uygula</button>`;
@@ -6923,8 +6924,10 @@ function openMuscleExercisePicker(groupId){
         </div>
       </div>
       <div style="display:flex;flex-direction:column;gap:4px;flex-shrink:0">
-        <button class="btn btn-outline btn-sm" style="padding:5px 10px;font-size:10px;white-space:nowrap" onclick="pickMuscleFirstExercise(${i},'standard')">Standart</button>
-        <button class="btn btn-acc btn-sm" style="padding:5px 10px;font-size:10px;white-space:nowrap" onclick="pickMuscleFirstExercise(${i},'failure')">🔥 To Failure</button>
+        ${_mfPickerContext==='builder'
+          ? `<button class="btn btn-acc btn-sm" style="padding:5px 10px;font-size:10px;white-space:nowrap" onclick="pickMuscleFirstExercise(${i},'${_mfBuilderScheme}')">➕ Ekle</button>`
+          : `<button class="btn btn-outline btn-sm" style="padding:5px 10px;font-size:10px;white-space:nowrap" onclick="pickMuscleFirstExercise(${i},'standard')">Standart</button>
+             <button class="btn btn-acc btn-sm" style="padding:5px 10px;font-size:10px;white-space:nowrap" onclick="pickMuscleFirstExercise(${i},'failure')">🔥 To Failure</button>`}
       </div>
     </div>`;
   }).join('') : '<div class="empty-state">Bu kas grubu için hareket bulunamadı.</div>';
@@ -6947,9 +6950,33 @@ function openMuscleExercisePicker(groupId){
 // _woDayDetailIdx) içindeyiz, gün sormaya gerek yok, doğrudan o güne eklenir.
 let _mfPickerContext = 'builder';
 // 'standard' = EXERCISE_DB'deki varsayılan set/tekrar aynen kullanılır.
-// 'failure' = ısınma (10 tekrar) + 8-6-4 working set; son iki set (6 ve 4
-// tekrar) failure'a kadar - bkz. buildPickedExercise.
+// 'failure' = ısınma (10 tekrar) + 8-5 working set (2 working set); ikinci
+// set (5 tekrar) failure'a kadar - bkz. buildPickedExercise.
 window._mfPendingScheme = 'standard';
+// "Kas Grubu Bazlı Oluştur" akışına GİRERKEN bir kere sorulan, split
+// boyunca sabit kalan şema - kullanıcı ("Failure mı standart mı olduğunu
+// başında sor") her hareket için ayrı ayrı sorulmasını istemedi. Ekrandaki
+// rozetten (renderMuscleFirstBuilder) istendiğinde değiştirilebilir, o
+// zaman BUNDAN SONRA eklenen hareketler yeni şemayı kullanır.
+let _mfBuilderScheme = 'standard';
+function showMfBuilderSchemeModal(){
+  document.getElementById('mfSchemeModal')?.remove();
+  const modal = document.createElement('div');
+  modal.id = 'mfSchemeModal';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;z-index:900;padding:16px';
+  modal.innerHTML = `<div style="background:#141414;border:1px solid rgba(232,93,4,.25);border-radius:16px;padding:22px;max-width:360px;width:100%">
+    <h3 style="font-size:16px;font-weight:700;margin-bottom:6px">Bu split'i nasıl çalışacaksın?</h3>
+    <p style="font-size:11px;color:var(--muted);margin-bottom:14px;line-height:1.5">Eklediğin HER hareket bu şemayla kurulacak - istersen sonra ekranın üstündeki rozetten değiştirebilirsin.</p>
+    <button class="btn btn-outline btn-sm" style="width:100%;margin-bottom:8px;text-align:left" onclick="chooseMfBuilderScheme('standard')">📋 Standart <span style="color:var(--muted);font-weight:400">(set/tekrarı kendin gireceksin)</span></button>
+    <button class="btn btn-acc btn-sm" style="width:100%;text-align:left" onclick="chooseMfBuilderScheme('failure')">🔥 To Failure <span style="opacity:.85;font-weight:400">(ısınma + 8 + 5 tekrar, son set failure'a kadar)</span></button>
+  </div>`;
+  document.body.appendChild(modal);
+}
+function chooseMfBuilderScheme(scheme){
+  _mfBuilderScheme = scheme || 'standard';
+  document.getElementById('mfSchemeModal')?.remove();
+  renderMuscleFirstBuilder();
+}
 function pickMuscleFirstExercise(idx, scheme){
   const ex = window._mfPickerList && window._mfPickerList[idx];
   if(!ex) return;
@@ -6964,16 +6991,15 @@ function pickMuscleFirstExercise(idx, scheme){
 // AYNI fonksiyonu kullanir. 'failure' semasi POPULAR_SPLITS'teki AYNI
 // yapilandirilmis set modelini (_woExDetailed, setsDef) kullanir - boylece
 // gercek antrenmanda ısınma seti dogru isaretlenir (warmup-row) ve "💡" ipucu
-// (buildExCard) son iki setin failure'a kadar calisilmasi gerektigini hatirlatir.
+// (buildExCard) ikinci setin failure'a kadar calisilmasi gerektigini hatirlatir.
 function buildPickedExercise(ex, scheme){
   if(scheme==='failure'){
     const setsDef = [
       {reps:'10', type:'warmup', effort:'warmup'},
       {reps:'8', type:'working', effort:'80'},
-      {reps:'6', type:'working', effort:'85'},
-      {reps:'4', type:'working', effort:'90+'},
+      {reps:'5', type:'working', effort:'90+'},
     ];
-    return _woExDetailed(ex.name, ex.muscle||'', true, setsDef, ex.restSec||90, "Isınma sonrası 8 tekrarla başla, son iki seti (6 ve 4 tekrar) failure'a kadar çalış.");
+    return _woExDetailed(ex.name, ex.muscle||'', true, setsDef, ex.restSec||90, "Isınma sonrası 8 tekrarla başla, ikinci seti (5 tekrar) failure'a kadar çalış.");
   }
   return {name: ex.name, muscle: ex.muscle||'', sets: ex.sets||3, reps: ex.reps||'10-12', restSec: ex.restSec||90, tip: ex.tip||null};
 }

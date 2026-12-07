@@ -269,12 +269,12 @@ test('olmayan bir gün indexinde çağrılırsa hata fırlatmaz', () => {
   const h = makeHarness({ schedule: [day], dayIdx: 7 });
   assert.doesNotThrow(() => h.addExerciseToDayDetailFromPicker({ name: 'Hip Thrust' }));
 });
-test('"failure" şeması burada da çalışır (ısınma+8-6-4) ve eklendikten sonra şema "standard"a sıfırlanır', () => {
+test('"failure" şeması burada da çalışır (ısınma+8-5) ve eklendikten sonra şema "standard"a sıfırlanır', () => {
   const day = sampleDay();
   const h = makeHarness({ schedule: [day], pendingScheme: 'failure' });
   h.addExerciseToDayDetailFromPicker({ name: 'Bench Press', muscle: 'Göğüs', restSec: 120 });
   const added = day.exercises.find(e => e.name === 'Bench Press');
-  assert.deepStrictEqual(added.setsDef.map(s => s.reps), ['10', '8', '6', '4']);
+  assert.deepStrictEqual(added.setsDef.map(s => s.reps), ['10', '8', '5']);
   assert.strictEqual(h.win._mfPendingScheme, 'standard');
 });
 
