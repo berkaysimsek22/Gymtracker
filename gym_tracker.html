@@ -3752,7 +3752,7 @@ function openDayOverrideModal(di){
   const prog = activeProgram();
   const base = existing ? existing.day_data : prog[di];
   _dayOverrideEdit = {
-    di, dateStr,
+    di, dateStr, moveToDi: di,
     type: base.type==='cardio' ? 'hiit' : (base.type||'full'),
     name: base.name||'',
     dayLabel: prog[di].day,
@@ -3763,6 +3763,7 @@ function openDayOverrideModal(di){
   renderDayOverrideModal();
 }
 function closeDayOverrideModal(){ document.getElementById('dayOverrideModal')?.remove(); _dayOverrideEdit=null; }
+function setDayOverrideMoveTarget(i){ _dayOverrideEdit.moveToDi = i; }
 function setDayOverrideType(t){ _dayOverrideEdit.type=t; renderDayOverrideModal(); }
 function setDayOverrideName(v){ _dayOverrideEdit.name=v; }
 function addDayOverrideEx(){ _dayOverrideEdit.exercises.push({name:'', sets:3, reps:'10'}); renderDayOverrideModal(); }
@@ -3819,10 +3820,42 @@ function renderDayOverrideModal(){
     <div style="display:flex;gap:8px;margin-bottom:14px">${typeHtml}</div>
     <label style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px">Gün Adı</label>
     <input value="${st.name}" placeholder="ör. Cindy, GB, Dinlenme" onchange="setDayOverrideName(this.value)" style="width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-size:13px;margin-top:4px">
+    <label style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-top:14px;display:block">🔀 Bu Günü Taşı</label>
+    <select onchange="setDayOverrideMoveTarget(parseInt(this.value))" style="width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-size:13px;margin-top:4px">
+      ${CUSTOM_SPLIT_WEEK_DAYS.map((d,i)=>`<option value="${i}" ${i===st.moveToDi?'selected':''}>${d}${i===st.di?' (bugün burada)':''} · ${localDateStr(dateForDayIndex(i)).split('-').reverse().slice(0,2).join('.')}</option>`).join('')}
+    </select>
+    <p style="font-size:10px;color:var(--muted);margin-top:4px;line-height:1.5">Farklı bir gün seçip Kaydet'e basarsan bu günün içeriği seçtiğin güne taşınır, aradaki günler (dinlenme günleri dahil) otomatik kayar.</p>
     ${bodyHtml}
     <button class="btn btn-acc" style="width:100%;margin-top:20px" onclick="saveDayOverrideFromModal()">Kaydet</button>
   </div>`;
   document.body.appendChild(modal);
+}
+// Bu haftanın (di=0..6, Pazartesi..Pazar) o anki EFEKTİF (override varsa
+// override, yoksa programın kendisi) gün verisini taşıma işlemi için
+// hazırlar. movedDayData, srcDi'nin YENİ (henüz kaydedilmemiş) içeriğidir -
+// kullanıcı aynı "Kaydet" ile hem içeriği düzenleyip hem taşıyabildiği için
+// week[srcDi] eski haline değil bu güncel veriye göre kurulur.
+// Array.splice mantığıyla SADECE srcDi..destDi aralığı kayar (changeDay'deki
+// TÜM haftayı dairesel döndüren rotateScheduleToStartDay'den FARKLI olarak,
+// burada "bir günü bir sonraki uygun güne ertele" senaryosu hedeflendiği
+// için aralık dışındaki günlere hiç dokunulmaz) - kullanıcı isteği ("rest
+// dayleride ona göre düzenle") aralıktaki dinlenme günlerinin de otomatik
+// kayıp yeni içeriklerini override olarak almasıyla karşılanıyor.
+async function moveDayDataTo(srcDi, destDi, movedDayData){
+  if(destDi===srcDi || destDi<0 || destDi>6) return true;
+  const uid = activeProfile()?.id;
+  if(!uid) return false;
+  const prog = activeProgram();
+  const week = Array.from({length:7}, (_,i) => i===srcDi ? dc(movedDayData) : dc((getDayOverride(i)||{}).day_data || prog[i]));
+  const [item] = week.splice(srcDi,1);
+  week.splice(destDi,0,item);
+  const lo = Math.min(srcDi,destDi), hi = Math.max(srcDi,destDi);
+  for(let i=lo;i<=hi;i++){
+    week[i].day = CUSTOM_SPLIT_WEEK_DAYS[i];
+    const ok = await saveDayOverride(localDateStr(dateForDayIndex(i)), week[i]);
+    if(!ok) return false;
+  }
+  return true;
 }
 async function saveDayOverrideFromModal(){
   const st = _dayOverrideEdit;
@@ -3841,11 +3874,12 @@ async function saveDayOverrideFromModal(){
     dayData.amrap={timeCapSec:st.amrap.timeCapSec, exercises: st.amrap.exercises.filter(e=>e.name.trim()).map(e=>({name:e.name.trim(), reps:e.reps||10}))};
   }
   const di = st.di;
-  const ok = await saveDayOverride(st.dateStr, dayData);
+  const moving = st.moveToDi!==undefined && st.moveToDi!==di;
+  const ok = moving ? await moveDayDataTo(di, st.moveToDi, dayData) : await saveDayOverride(st.dateStr, dayData);
   if(!ok) return;
   closeDayOverrideModal();
-  renderDayContent(di);
-  renderWeekGrid();
+  if(moving){ await renderAll(); }
+  else { renderDayContent(di); renderWeekGrid(); }
 }
 
 function buildExCard(ex, di, ei, prevSets) {
