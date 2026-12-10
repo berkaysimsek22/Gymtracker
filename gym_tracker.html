@@ -3882,6 +3882,82 @@ async function saveDayOverrideFromModal(){
   else { renderDayContent(di); renderWeekGrid(); }
 }
 
+// Antrenman ekranında (✏️ Düzenle modu) bir hareketin alanlarını (isim/kas/
+// set/tekrar/dinlenme) düzenleyince - kullanıcı isteği ("bir hareketi
+// değiştirince sonraki günlere de eklesin, hangi günlere diye sorsun") -
+// AYNI hareketin bu haftaki DİĞER günlerdeki eşleşmelerini (isim bazlı,
+// normalizeExName ile büyük/küçük harf-boşluk farkına duyarsız) bulur;
+// varsa "hangi günlere de uygulayayım?" diye sorulur, seçilenlerde de AYNI
+// alan AYNI yeni değere güncellenir. İsim değişince (field==='name')
+// eşleşme ESKİ isme göre yapılır - aksi halde değişiklikten SONRA artık
+// hiçbir "diğer gün" kendi eski ismiyle eşleşmezdi.
+function findOtherDaysWithExercise(di, exName){
+  const prog = activeProgram();
+  const norm = normalizeExName(exName);
+  const result = [];
+  (prog||[]).forEach((day,i)=>{
+    if(i===di || !day || !day.exercises) return;
+    if(day.exercises.some(e=>normalizeExName(e.name)===norm)) result.push({di:i, day:day.day, name:day.name});
+  });
+  return result;
+}
+let _syncExEditCallback = null;
+function showSyncExerciseEditModal(days, onConfirm){
+  document.getElementById('syncExEditModal')?.remove();
+  _syncExEditCallback = onConfirm;
+  const modal = document.createElement('div');
+  modal.id = 'syncExEditModal';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;z-index:9200;padding:16px';
+  const opts = days.map(d=>`<label style="display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid rgba(255,255,255,.06);font-size:13px;cursor:pointer"><input type="checkbox" value="${d.di}" checked style="width:16px;height:16px;flex-shrink:0"> <span>${d.day} · ${d.name}</span></label>`).join('');
+  modal.innerHTML = `<div style="background:#141414;border:1px solid rgba(232,93,4,.25);border-radius:16px;padding:20px;max-width:360px;width:100%;max-height:80vh;overflow-y:auto">
+    <h3 style="font-size:15px;font-weight:700;margin-bottom:6px">Bu değişiklik başka günlere de uygulansın mı?</h3>
+    <p style="font-size:11px;color:var(--muted);margin-bottom:4px">Aynı hareket bu günlerde de var. Hangilerinde güncellensin?</p>
+    <div id="syncExEditList">${opts}</div>
+    <div style="display:flex;gap:8px;margin-top:16px">
+      <button class="btn btn-outline btn-sm" style="flex:1" onclick="document.getElementById('syncExEditModal').remove()">Sadece Bu Gün</button>
+      <button class="btn btn-acc btn-sm" style="flex:1" onclick="confirmSyncExerciseEdit()">Uygula</button>
+    </div>
+  </div>`;
+  document.body.appendChild(modal);
+}
+function confirmSyncExerciseEdit(){
+  const checked = [...document.querySelectorAll('#syncExEditList input:checked')].map(c=>parseInt(c.value));
+  document.getElementById('syncExEditModal')?.remove();
+  const cb = _syncExEditCallback;
+  _syncExEditCallback = null;
+  if(cb) cb(checked);
+}
+function editExerciseFieldWithSync(di, ei, field, rawVal){
+  const prog = activeProgram();
+  const ex = prog[di] && prog[di].exercises && prog[di].exercises[ei];
+  if(!ex) return;
+  const oldName = ex.name;
+  let val = rawVal;
+  if(field==='sets') val = parseInt(rawVal)||1;
+  else if(field==='restSec') val = parseInt(rawVal)||60;
+  ex[field] = val;
+  saveProgram(activeProfile().id);
+  if(field==='sets') renderDayContent(di);
+  const matchName = field==='name' ? oldName : ex.name;
+  const others = findOtherDaysWithExercise(di, matchName);
+  if(!others.length) return;
+  showSyncExerciseEditModal(others, (selectedDis)=>{
+    const norm = normalizeExName(matchName);
+    selectedDis.forEach(odi=>{
+      const oday = prog[odi];
+      if(!oday || !oday.exercises) return;
+      oday.exercises.forEach(oex=>{ if(normalizeExName(oex.name)===norm) oex[field]=val; });
+    });
+    saveProgram(activeProfile().id);
+    renderDayContent(curDay);
+    const t=document.createElement('div');
+    t.style.cssText='position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid rgba(232,93,4,.3);border-radius:12px;padding:12px 20px;z-index:500;font-size:13px;color:#e85d04';
+    t.textContent=`✓ ${selectedDis.length} güne de uygulandı`;
+    document.body.appendChild(t);
+    setTimeout(()=>t.remove(),2500);
+  });
+}
+
 function buildExCard(ex, di, ei, prevSets) {
   const uid = activeProfile()?.id;
   let done = 0;
@@ -3945,11 +4021,11 @@ function buildExCard(ex, di, ei, prevSets) {
       <button class="btn btn-outline btn-sm" style="flex:1" onclick="moveExercise(${di},${ei},1)" ${ei>=exCount-1?'disabled':''}>▼ Aşağı Taşı</button>
     </div>
     <div class="edit-grid">
-    <div class="edit-field"><label>Egzersiz Adı</label><input class="edit-input" value="${ex.name}" onchange="ex.name=this.value;saveProgram(activeProfile().id)"></div>
-    <div class="edit-field"><label>Kas Grubu</label><input class="edit-input" value="${ex.muscle}" onchange="ex.muscle=this.value;saveProgram(activeProfile().id)"></div>
-    <div class="edit-field"><label>Set</label><input class="edit-input" type="number" min="1" max="10" value="${ex.sets}" onchange="ex.sets=parseInt(this.value)||1;saveProgram(activeProfile().id);renderDayContent(${di})"></div>
-    <div class="edit-field"><label>Tekrar</label><input class="edit-input" value="${ex.reps}" onchange="ex.reps=this.value;saveProgram(activeProfile().id)"></div>
-    <div class="edit-field"><label>Dinlenme (sn)</label><input class="edit-input" type="number" value="${ex.restSec}" onchange="ex.restSec=parseInt(this.value)||60;saveProgram(activeProfile().id)"></div>
+    <div class="edit-field"><label>Egzersiz Adı</label><input class="edit-input" value="${ex.name}" onchange="editExerciseFieldWithSync(${di},${ei},'name',this.value)"></div>
+    <div class="edit-field"><label>Kas Grubu</label><input class="edit-input" value="${ex.muscle}" onchange="editExerciseFieldWithSync(${di},${ei},'muscle',this.value)"></div>
+    <div class="edit-field"><label>Set</label><input class="edit-input" type="number" min="1" max="10" value="${ex.sets}" onchange="editExerciseFieldWithSync(${di},${ei},'sets',this.value)"></div>
+    <div class="edit-field"><label>Tekrar</label><input class="edit-input" value="${ex.reps}" onchange="editExerciseFieldWithSync(${di},${ei},'reps',this.value)"></div>
+    <div class="edit-field"><label>Dinlenme (sn)</label><input class="edit-input" type="number" value="${ex.restSec}" onchange="editExerciseFieldWithSync(${di},${ei},'restSec',this.value)"></div>
     <div class="edit-field" style="display:flex;align-items:flex-end"><button class="btn btn-danger btn-sm" onclick="delEx(${di},${ei})">🗑 Egzersizi Sil</button></div>
   </div></div>`:'';
   const gifUrl = findExerciseGif(ex.name);
