@@ -799,6 +799,7 @@ button:active{transform:scale(.97)}
     <div id="weightLogCard" class="bq-frame-sm"></div>
     <div id="checkinCard" class="bq-frame-sm"></div>
     <div id="nutritionProgramCard" class="bq-frame-sm"></div>
+    <div id="adaptiveCalorieCard" class="bq-frame-sm"></div>
     <div id="adminReportCard" class="bq-frame-sm"></div>
     <div id="autoProgCard" class="bq-frame-sm"></div>
     <div id="deleteProfileCard" class="bq-frame-sm"></div>
@@ -3328,6 +3329,242 @@ function computeNutritionProgram(p, choices){
     estEndDate,
     bmr: Math.round(bmr), tdee: Math.round(tdee),
     floorApplied, floorKcal,
+  };
+}
+
+// ── ADAPTİF KALORİ HEDEFİ (MacroFactor/Carbon Diet Coach mantığı) ──
+// computeNutritionProgram'daki (yukarıda) Mifflin-St Jeor × PAL hesabı
+// sadece BAŞLANGIÇ ön-tahmini (prior). Burada her hafta kullanıcının
+// GERÇEK kilo trendinden ve yediği kaloriden "ölçülen" bir TDEE çıkarılıp,
+// formül tahminiyle harmanlanarak hedef güncellenir - kalori hedefi artık
+// statik değil, haftadan haftaya kullanıcının gerçek verisine uyum sağlar.
+const ADAPTIVE_EWMA_ALPHA = 0.15;
+const ADAPTIVE_OUTLIER_KG = 2.5;
+const ADAPTIVE_WEEKLY_CAP_KCAL = 200;
+const ADAPTIVE_MIN_WINDOW_SPAN_DAYS = 14;
+const ADAPTIVE_MIN_VALID_INTAKE_DAYS = 10;
+const ADAPTIVE_MIN_WEIGHINS = 4;
+const ADAPTIVE_MIN_CARB_G = 20;
+const ADAPTIVE_WINDOW_DAYS_DEFAULT = 28;
+
+// points: [{date:'YYYY-MM-DD', kg}] TARİHE GÖRE ARTAN sıralı, ardışık
+// tartılar arasındaki GÜNLER doğrusal enterpolasyonla doldurulur ("tartı
+// yapılmayan gün = veri yok" değil, iki komşu tartı arasında DÜZGÜN bir
+// geçiş varsayılır). Son tartıdan todayDate'e kadar olan günler son tartı
+// değeriyle sabit taşınır (henüz yeni ölçüm yok, elimizdeki en iyi tahmin budur).
+function _adaptiveBuildDailyWeightMap(points, todayDate){
+  if(!points || !points.length) return null;
+  const map = {};
+  for(let i=0;i<points.length-1;i++){
+    const d0 = new Date(points[i].date+'T00:00:00');
+    const d1 = new Date(points[i+1].date+'T00:00:00');
+    const spanDays = Math.round((d1-d0)/86400000);
+    for(let k=0;k<spanDays;k++){
+      const d = new Date(d0); d.setDate(d0.getDate()+k);
+      const kg = spanDays<=0 ? points[i].kg : points[i].kg + (points[i+1].kg-points[i].kg)*(k/spanDays);
+      map[localDateStr(d)] = kg;
+    }
+  }
+  const last = points[points.length-1];
+  const lastDate = new Date(last.date+'T00:00:00');
+  map[localDateStr(lastDate)] = last.kg;
+  const cursor = new Date(lastDate);
+  while(localDateStr(cursor) < localDateStr(todayDate)){
+    cursor.setDate(cursor.getDate()+1);
+    map[localDateStr(cursor)] = last.kg;
+  }
+  return map;
+}
+// Günlük seriden alpha=0.15 üstel ağırlıklı hareketli ortalama (EWMA) -
+// ilk gün trend=o günün kendi değeri, sonraki her gün
+// trend[i] = alpha*deger[i] + (1-alpha)*trend[i-1]. {tarih -> trend} döner.
+function _adaptiveEwma(dailyMap){
+  const dates = Object.keys(dailyMap).sort();
+  if(!dates.length) return null;
+  const trendMap = {};
+  let trend = null;
+  dates.forEach(ds=>{
+    const v = dailyMap[ds];
+    trend = trend===null ? v : ADAPTIVE_EWMA_ALPHA*v + (1-ADAPTIVE_EWMA_ALPHA)*trend;
+    trendMap[ds] = trend;
+  });
+  return trendMap;
+}
+
+// SAF fonksiyon - Supabase/localStorage'a HİÇ dokunmaz, sadece verilen
+// dizilerden hesaplar (tek elden test edilebilir). weights:[{date,kg}],
+// intakes:[{date,kcal}] (günlük toplam, GİRİLMEMİŞ bir gün dizide hiç
+// olmamalı - 0 kcal ile "loglanmadı" KARIŞTIRILMAZ). currentTarget: o
+// günlerde kullanılan kalori hedefi - "geçerli gün" sayımı için gerekli
+// ("hedefin en az %50'si" - spesifikasyonun bıraktığı bir boşluk, verilmezse
+// formulaTDEE'ye düşülür). today: test edilebilirlik için opsiyonel
+// referans tarih (Date/string), yoksa gerçek bugün kullanılır.
+function calcAdaptiveTDEE({weights, intakes, formulaTDEE, bmr, windowDays, currentTarget, today}={}){
+  windowDays = windowDays>0 ? windowDays : ADAPTIVE_WINDOW_DAYS_DEFAULT;
+  const todayDate = today ? new Date(today) : new Date();
+  todayDate.setHours(0,0,0,0);
+  const todayDs = localDateStr(todayDate);
+  const windowStartDate = new Date(todayDate); windowStartDate.setDate(todayDate.getDate()-windowDays);
+  const windowStartDs = localDateStr(windowStartDate);
+  const target = currentTarget>0 ? currentTarget : formulaTDEE;
+
+  // 1) KİLO TRENDİ - pencere içindeki tartılar, aynı güne birden fazla
+  // girişte günün SON girişi kullanılır.
+  const wAll = (weights||[])
+    .map(w=>({date: typeof w.date==='string' ? w.date : localDateStr(new Date(w.date)), kg: parseFloat(w.kg)}))
+    .filter(w=>isFinite(w.kg));
+  const wByDate = {};
+  wAll.forEach(w=>{ if(w.date>=windowStartDs && w.date<=todayDs) wByDate[w.date]=w.kg; });
+  const wPoints = Object.keys(wByDate).sort().map(d=>({date:d, kg:wByDate[d]}));
+  const weighIns = wPoints.length;
+  const windowSpanDays = weighIns ? Math.round((todayDate - new Date(wPoints[0].date+'T00:00:00'))/86400000) : 0;
+
+  // Aykırı değer (su tutulumu vb.) temizliği: TÜM noktalarla kurulan "ham"
+  // bir EWMA'ya göre trendden >2.5kg sapan tartılar tespit edilip ATILIR,
+  // trend bu kez TEMİZ noktalarla YENİDEN kurulur.
+  let trendMap = null, outlierDates = [];
+  if(weighIns){
+    const rawDaily = _adaptiveBuildDailyWeightMap(wPoints, todayDate);
+    const rawTrend = _adaptiveEwma(rawDaily);
+    outlierDates = wPoints.filter(w=>{
+      const t = rawTrend[w.date];
+      return t!=null && Math.abs(w.kg-t) > ADAPTIVE_OUTLIER_KG;
+    }).map(w=>w.date);
+    const cleanPoints = outlierDates.length ? wPoints.filter(w=>!outlierDates.includes(w.date)) : wPoints;
+    if(cleanPoints.length){
+      const cleanDaily = _adaptiveBuildDailyWeightMap(cleanPoints, todayDate);
+      trendMap = _adaptiveEwma(cleanDaily);
+    }
+  }
+
+  // 2) GEÇERLİ GÜNLÜK ALIM GÜNLERİ - kcal>0 VE hedefin en az %50'si olmayan
+  // günler "loglanmamış" sayılıp dışarıda bırakılır (ör. tek bir atıştırmalık
+  // girip unutulan bir gün, ortalamayı yanlış yöne çekmesin).
+  const iAll = (intakes||[])
+    .map(i=>({date: typeof i.date==='string' ? i.date : localDateStr(new Date(i.date)), kcal: parseFloat(i.kcal)}))
+    .filter(i=>isFinite(i.kcal) && i.date>=windowStartDs && i.date<=todayDs);
+  const validIntakes = iAll.filter(i=>i.kcal>0 && i.kcal >= target*0.5);
+  const validIntakeDays = validIntakes.length;
+  const avgIntake = validIntakeDays ? validIntakes.reduce((s,i)=>s+i.kcal,0)/validIntakeDays : 0;
+
+  // 3) VERİ YETERLİLİĞİ - herhangi biri eksikse hedefe HİÇ dokunulmaz,
+  // tam olarak ne eksik olduğu döner (ör. "4 gün daha yemek logla").
+  const missing = {};
+  if(windowSpanDays < ADAPTIVE_MIN_WINDOW_SPAN_DAYS) missing.days = ADAPTIVE_MIN_WINDOW_SPAN_DAYS - windowSpanDays;
+  if(validIntakeDays < ADAPTIVE_MIN_VALID_INTAKE_DAYS) missing.intakeDays = ADAPTIVE_MIN_VALID_INTAKE_DAYS - validIntakeDays;
+  if(weighIns < ADAPTIVE_MIN_WEIGHINS) missing.weighIns = ADAPTIVE_MIN_WEIGHINS - weighIns;
+  if(!trendMap || Object.keys(missing).length){
+    if(!trendMap && !missing.weighIns) missing.weighIns = ADAPTIVE_MIN_WEIGHINS;
+    return {status:'insufficient', missing, windowSpanDays, validIntakeDays, weighIns};
+  }
+
+  const trendDates = Object.keys(trendMap).sort();
+  const trendStart = trendMap[trendDates[0]];
+  const trendEnd = trendMap[todayDs] !== undefined ? trendMap[todayDs] : trendMap[trendDates[trendDates.length-1]];
+  const spanDays = Math.max(1, Math.round((todayDate - new Date(trendDates[0]+'T00:00:00'))/86400000));
+
+  // 4) ÖLÇÜLEN TDEE = ortalama alım - (kilo değişiminin kalori karşılığı).
+  // Kilo düşüyorsa (trendEnd<trendStart) bu terim NEGATİF olur, yani
+  // measuredTDEE avgIntake'ten BÜYÜK çıkar (yediğinden fazlasını yakıyor demek).
+  let measuredTDEE = avgIntake - ((trendEnd - trendStart) * 7700 / spanDays);
+  // 5) MANTIK KONTROLÜ - BMR'nin çok altına ya da formül tahmininin çok
+  // üstüne (imkansız/sağlıksız bir ölçüm hatası) sıçramasın diye sıkıştırılır.
+  const lo = bmr*1.1, hi = formulaTDEE*1.35;
+  measuredTDEE = Math.min(hi, Math.max(lo, measuredTDEE));
+
+  // 6) FORMÜL TDEE İLE HARMANLA - ne kadar çok geçerli gün varsa (28 günde
+  // tam veri = w=1) ölçülen TDEE'ye o kadar ağırlık verilir.
+  const w = Math.min(1, validIntakeDays/ADAPTIVE_WINDOW_DAYS_DEFAULT);
+  const adaptiveTDEE = w*measuredTDEE + (1-w)*formulaTDEE;
+
+  // 7) GÜVEN SEVİYESİ
+  let confidence = 'Düşük';
+  if(validIntakeDays>=24 && weighIns>=10) confidence = 'Yüksek';
+  else if(validIntakeDays>=14 && weighIns>=6) confidence = 'Orta';
+
+  return {
+    status: 'ok',
+    adaptiveTDEE: Math.round(adaptiveTDEE),
+    measuredTDEE: Math.round(measuredTDEE),
+    formulaTDEE: Math.round(formulaTDEE),
+    trendKgPerWeek: Math.round((trendEnd-trendStart)/spanDays*7*100)/100,
+    trendWeight: Math.round(trendEnd*10)/10,
+    avgIntake: Math.round(avgIntake),
+    validIntakeDays, weighIns, windowSpanDays,
+    outlierDates,
+    confidence,
+  };
+}
+
+// Verilen kalori hedefinden protein/yağ/karb dağılımı - computeNutritionProgram
+// ile AYNI mantık (protein g/kg tercihinden, kalan kalori diyet tipinin yağ/
+// karb oranına bölünür) + kullanıcı isteğiyle eklenen EK bir garanti: karbonhidrat
+// hiçbir zaman 20g'ın altına düşmez (keto/düşük kalori kombinasyonunda
+// olabileceği gibi) - gerekirse fark yağdan düşülür, protein HİÇ dokunulmaz.
+function recomputeAdaptiveMacros(kcal, weight, dietTypeId, proteinPrefId){
+  const proteinPref = NUTRITION_PROTEIN_PREFS[proteinPrefId] || NUTRITION_PROTEIN_PREFS.moderate;
+  const protein = Math.round(weight * proteinPref.gPerKg);
+  const remainingKcal = Math.max(0, kcal - protein*4);
+  const dietType = NUTRITION_DIET_TYPES[dietTypeId] || NUTRITION_DIET_TYPES.balanced;
+  const fatCarbTotalPct = dietType.fatPct + dietType.carbPct;
+  const fatShare = fatCarbTotalPct>0 ? dietType.fatPct/fatCarbTotalPct : 0;
+  const carbShare = fatCarbTotalPct>0 ? dietType.carbPct/fatCarbTotalPct : 0;
+  let fat = Math.round((remainingKcal*fatShare)/9);
+  let carb = Math.round((remainingKcal*carbShare)/4);
+  if(carb < ADAPTIVE_MIN_CARB_G && remainingKcal>0){
+    const needKcal = (ADAPTIVE_MIN_CARB_G-carb)*4;
+    const takeFromFat = Math.min(fat*9, needKcal);
+    fat = Math.max(0, Math.round(fat - takeFromFat/9));
+    carb = ADAPTIVE_MIN_CARB_G;
+  }
+  return {protein, fat, carb};
+}
+
+// calcAdaptiveTDEE'nin 'ok' çıktısından YENİ haftalık hedefi kurar.
+// profile.nutrition_program'daki (sihirbazdan gelen) direction/goalRateId/
+// dietTypeId/proteinPrefId/calorieFloorId seçimleri aynen korunur - sadece
+// kalori/makro SAYILARI güncellenir. prevTargetKcal: hafta-hafta +/-200kcal
+// sınırı için bir önceki hedef. priorConsecutiveMismatches: trend hedefin
+// TERS yönüne son kaç güncellemedir gidiyor (uyarı metni için).
+function computeAdaptiveTargetUpdate(profile, adaptiveResult, prevTargetKcal, priorConsecutiveMismatches){
+  if(!profile || !adaptiveResult || adaptiveResult.status!=='ok') return null;
+  const prog = profile.nutrition_program || {};
+  const direction = prog.direction || 'maintain';
+  const goalRate = NUTRITION_GOAL_RATES[prog.goalRateId] || NUTRITION_GOAL_RATES.standard;
+  const dietTypeId = prog.dietTypeId || 'balanced';
+  const proteinPrefId = prog.proteinPrefId || 'moderate';
+  const calorieFloorId = prog.calorieFloorId || 'standard';
+  const trendWeight = adaptiveResult.trendWeight;
+
+  const weeklyChangeKg = direction==='maintain' ? 0 : trendWeight*(goalRate.pctBW/100);
+  const sign = direction==='cut' ? 1 : direction==='bulk' ? -1 : 0;
+  const dailyDeficit = sign * weeklyChangeKg * 7700/7;
+
+  let newTarget = adaptiveResult.adaptiveTDEE - dailyDeficit;
+  if(prevTargetKcal>0){
+    newTarget = Math.max(prevTargetKcal-ADAPTIVE_WEEKLY_CAP_KCAL, Math.min(prevTargetKcal+ADAPTIVE_WEEKLY_CAP_KCAL, newTarget));
+  }
+  const floorCfg = NUTRITION_CALORIE_FLOORS[calorieFloorId] || NUTRITION_CALORIE_FLOORS.standard;
+  const floorKcal = profile.gender==='female' ? floorCfg.female : floorCfg.male;
+  newTarget = Math.max(Math.round(newTarget), floorKcal);
+
+  const macros = recomputeAdaptiveMacros(newTarget, trendWeight, dietTypeId, proteinPrefId);
+
+  // Trend, hedefin TERS yönüne mi gidiyor? (ör. kilo vermesi gerekirken
+  // artıyor) - tek seferlik gürültüyle uyarı vermemek için en az 2 ÜST ÜSTE
+  // güncellemede aynı uyumsuzluk görülmeden uyarı gösterilmez.
+  let trendMismatch = false;
+  if(direction==='cut') trendMismatch = adaptiveResult.trendKgPerWeek > 0.05;
+  else if(direction==='bulk') trendMismatch = adaptiveResult.trendKgPerWeek < -0.05;
+  const warning = (trendMismatch && (priorConsecutiveMismatches||0) >= 1) ? 'Hedefle uyumsuz gidiyor' : null;
+
+  return {
+    oldKcal: prevTargetKcal>0 ? Math.round(prevTargetKcal) : null,
+    newKcal: Math.round(newTarget),
+    protein: macros.protein, fat: macros.fat, carb: macros.carb,
+    formulaTDEE: adaptiveResult.formulaTDEE, measuredTDEE: adaptiveResult.measuredTDEE,
+    adaptiveTDEE: adaptiveResult.adaptiveTDEE, confidence: adaptiveResult.confidence,
+    trendKgPerWeek: adaptiveResult.trendKgPerWeek, trendMismatch, warning,
   };
 }
 
@@ -10055,18 +10292,44 @@ let _checkinData = null;
 // burada tutulmazsa o ana kadar yazilmis metin kaybolurdu.
 let _checkinFeedback = {};
 let _checkinExistingRow = null;
+// Haftalık Check-in açılırken Adaptif Kalori önerisi de hesaplanır -
+// {applied:true, update} (Otomatik Uygula açıksa sessizce uygulandı),
+// {applied:false, update} (kullanıcıya soruluyor) ya da {insufficient:...}.
+let _checkinAdaptive = null;
 async function openCheckinModal(){
   document.getElementById('checkinModal')?.remove();
   _checkinData = await computeWeeklyCheckinData(0);
   const p = activeProfile();
   _checkinExistingRow = p ? await loadCurrentWeekCheckinRow(p.id, _checkinData.weekStart) : null;
   _checkinFeedback = {...(_checkinExistingRow?.feedback || {})};
+  _checkinAdaptive = null;
+  if(p && p.nutrition_program){
+    const result = await computeAdaptiveCalorieSuggestion(p);
+    if(result.status==='ok'){
+      const history = loadTargetHistory();
+      const prevTargetKcal = p.nutrition_program.kcal||0;
+      const priorMismatches = _countRecentAdaptiveMismatches(history);
+      const update = computeAdaptiveTargetUpdate(p, result, prevTargetKcal, priorMismatches);
+      const settings = loadAdaptiveCalorieSettings();
+      if(settings.autoApply){
+        await applyAdaptiveCalorieTarget(update);
+        _checkinAdaptive = {applied:true, update};
+      } else {
+        _checkinAdaptive = {applied:false, update};
+      }
+    } else {
+      _checkinAdaptive = {insufficient:result};
+    }
+  }
   const modal = document.createElement('div');
   modal.id = 'checkinModal';
   modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.88);z-index:9999;display:flex;align-items:flex-end;justify-content:center';
   modal.onclick = (e)=>{ if(e.target===modal) closeCheckinModal(); };
   modal.innerHTML = renderCheckinModalHtml(_checkinData);
   document.body.appendChild(modal);
+  if(_checkinAdaptive && _checkinAdaptive.applied){
+    showAdaptiveToast(`✅ Hedef güncellendi: ${_checkinAdaptive.update.oldKcal||'—'} → ${_checkinAdaptive.update.newKcal} kcal`);
+  }
 }
 function closeCheckinModal(){ document.getElementById('checkinModal')?.remove(); }
 
@@ -10174,6 +10437,8 @@ function renderCheckinModalHtml(d){
       <div style="font-size:18px;font-weight:700;margin-bottom:4px">${weightArrow} ${weightTxt}</div>
       ${wt.kgLeft!=null?`<div style="font-size:11px;color:var(--text-muted)">Hedefe ${Math.abs(wt.kgLeft)} kg kaldı${wt.goalVerdict?' · '+wt.goalVerdict:''}</div>`:''}
     </div>
+
+    <div id="checkinAdaptiveCard">${adaptiveSuggestionCardHtml(_checkinAdaptive, true)}</div>
 
     ${coachResponseHtml}
 
@@ -10635,6 +10900,7 @@ function renderProfileScreen(){
   renderWeightLogCard(p);
   renderCheckinCard(p);
   renderNutritionProgramCard(p);
+  renderAdaptiveCalorieCard(p);
   renderAdminReportCard();
   renderAutoProgCard(p);
   renderDeleteProfileCard(p);
@@ -11199,11 +11465,323 @@ async function finishNutProgWizard(){
   saveNutrition(p.id, todayStr());
   closeNutProgWizard();
   renderNutritionProgramCard(p);
+  renderAdaptiveCalorieCard(p);
   const t=document.createElement('div');
   t.style.cssText='position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid rgba(232,93,4,.3);border-radius:12px;padding:12px 20px;z-index:500;font-size:13px;color:#e85d04;white-space:nowrap';
   t.textContent='✅ Beslenme programı oluşturuldu!';
   document.body.appendChild(t);
   setTimeout(()=>t.remove(),2500);
+}
+
+// ── ADAPTİF KALORİ HEDEFİ - KALICILIK + ORKESTRASYON + UI ──
+// Supabase tablosu (Supabase SQL Editor'de scripts/target-history-table.sql
+// çalıştırılmalı): target_history (id, user_id, data jsonb, created_at).
+// Bu sandbox kullanıcının gerçek Supabase projesine erişemediği için tablo
+// henüz yoksa/herhangi bir hata olursa localStorage 'targetHistory'
+// dizisine düşülür (diğer tüm Supabase çağrıları gibi try/catch korumalı) -
+// geçmiş HER ZAMAN önce localStorage'a yazılır, Supabase'e yazım ek/best-effort'tur.
+function showAdaptiveToast(msg){
+  const t=document.createElement('div');
+  t.style.cssText='position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid rgba(232,93,4,.3);border-radius:12px;padding:12px 20px;z-index:9300;font-size:13px;color:#e85d04;white-space:nowrap;max-width:90vw;text-overflow:ellipsis;overflow:hidden';
+  t.textContent=msg;
+  document.body.appendChild(t);
+  setTimeout(()=>t.remove(),3000);
+}
+function loadTargetHistory(){
+  try{ return JSON.parse(localStorage.getItem('targetHistory')||'[]'); }catch(e){ console.error('targetHistory okunamadı:', e); return []; }
+}
+function saveTargetHistoryLocal(list){
+  try{ localStorage.setItem('targetHistory', JSON.stringify(list.slice(-50))); }catch(e){ console.error('targetHistory kaydedilemedi:', e); }
+}
+async function appendTargetHistory(userId, entry){
+  const list = loadTargetHistory();
+  list.push(entry);
+  saveTargetHistoryLocal(list);
+  try{ const {error} = await sb.from('target_history').insert({user_id:userId, data:entry}); if(error) throw error; }
+  catch(e){ console.error('target_history Supabase kaydı başarısız (scripts/target-history-table.sql çalıştırılmamış olabilir), sadece localStorage\'a yazıldı:', e); }
+}
+// Son kaç KAYITLI (uygulanmış ya da uygulanmamış, fark etmez - trend sinyali
+// her ikisinde de geçerli) güncellemede ÜST ÜSTE trendMismatch işaretlendiği -
+// warning metni için ("2+ güncellemedir uyumsuz" kuralı).
+function _countRecentAdaptiveMismatches(history){
+  let n=0;
+  for(let i=history.length-1;i>=0;i--){
+    if(history[i].trendMismatch) n++; else break;
+  }
+  return n;
+}
+function loadAdaptiveCalorieSettings(){
+  try{ const s=JSON.parse(localStorage.getItem('adaptiveCalorieSettings')||'{}'); return {autoApply: !!s.autoApply}; }
+  catch(e){ return {autoApply:false}; }
+}
+function setAdaptiveAutoApply(checked){
+  try{ localStorage.setItem('adaptiveCalorieSettings', JSON.stringify({autoApply:!!checked})); }catch(e){ console.error('adaptiveCalorieSettings kaydedilemedi:', e); }
+  renderAdaptiveCalorieCard(activeProfile());
+}
+// Profil sekmesindeki "Hedefi Güncelle" butonu haftada bir kez çalışabilir
+// (check-in'deki otomatik kontrol bu sınıra tabi DEĞİL - haftalık check-in
+// zaten kendi doğal haftalık ritmini takip ediyor).
+function daysSinceAdaptiveLastRun(){
+  let last=null;
+  try{ last = localStorage.getItem('adaptiveLastRun'); }catch(e){}
+  if(!last) return Infinity;
+  return Math.floor((Date.now() - new Date(last+'T00:00:00').getTime())/86400000);
+}
+function markAdaptiveLastRun(){ try{ localStorage.setItem('adaptiveLastRun', todayStr()); }catch(e){} }
+
+// weight_logs + nutrition_logs'tan calcAdaptiveTDEE'nin ihtiyaç duyduğu
+// {weights,intakes} dizilerini toplayıp SAF fonksiyonu çağırır. Hedef
+// değiştiyse (nutrition_program.createdAt) pencere o tarihten İTİBAREN
+// yeniden başlar - eski hedefe ait veri yeni hedefle karıştırılmaz; program
+// 14 günden yeniyse bu da doğal olarak windowSpanDays<14 ile "insufficient"
+// sonucuna düşer ("ilk 14 gün formül hedefi kalır" kuralı).
+async function computeAdaptiveCalorieSuggestion(profile){
+  if(!profile) return {status:'insufficient', missing:{profile:true}};
+  const prog = profile.nutrition_program;
+  if(!prog) return {status:'insufficient', missing:{program:true}};
+  const bmr = reportBMR(profile);
+  if(bmr===null) return {status:'insufficient', missing:{profile:true}};
+  const formulaTDEE = prog.tdee || reportTDEE(profile) || 2200;
+
+  let windowDays = ADAPTIVE_WINDOW_DAYS_DEFAULT;
+  if(prog.createdAt){
+    const daysSinceGoal = Math.floor((Date.now() - new Date(prog.createdAt).getTime())/86400000);
+    windowDays = Math.max(0, Math.min(ADAPTIVE_WINDOW_DAYS_DEFAULT, daysSinceGoal));
+  }
+
+  const today = new Date();
+  const lookbackStart = new Date(today); lookbackStart.setDate(today.getDate()-windowDays-7); // enterpolasyon icin birkac gun pay
+
+  let weightRows=[], nutRows=[];
+  try{
+    const [wRes,nRes] = await Promise.all([
+      sb.from('weight_logs').select('weight,date').eq('user_id',profile.id).gte('date', localDateStr(lookbackStart)),
+      sb.from('nutrition_logs').select('date,data').eq('user_id',profile.id).gte('date', localDateStr(lookbackStart)),
+    ]);
+    weightRows = wRes.data||[]; nutRows = nRes.data||[];
+  }catch(e){ console.error('computeAdaptiveCalorieSuggestion sorgu hatası:', e); }
+
+  const weights = weightRows.map(w=>({date:w.date, kg:parseFloat(w.weight)}));
+  const intakes = nutRows.map(row=>{
+    let kcal=0;
+    (row.data?.meals||[]).forEach(m=>(m.foods||[]).forEach(f=>{ kcal+=parseFloat(f.kcal||0); }));
+    return {date:row.date, kcal};
+  });
+
+  const todayTargets = (await loadNutrition(profile.id, todayStr())).targets;
+  const currentTarget = todayTargets?.kcal;
+
+  return calcAdaptiveTDEE({weights, intakes, formulaTDEE, bmr, windowDays, currentTarget, today});
+}
+// finishNutProgWizard ile AYNI "uygula" mekanizması: profiles.nutrition_program
+// VE bugünün nutrition_logs.targets'ı güncellenir - dashboard/kalori
+// dengesi oku/makro kutuları/haftalık grid hepsi BURADAN okuduğu için
+// (bkz. lastKnownTargets), tek bir yerde değişiklik hepsine yayılır.
+async function applyAdaptiveCalorieTarget(update){
+  const p = activeProfile();
+  if(!p || !update) return false;
+  const prog = {...(p.nutrition_program||{}), kcal:update.newKcal, protein:update.protein, fat:update.fat, carb:update.carb, lastAdaptiveUpdate:new Date().toISOString()};
+  try{
+    const {error} = await sb.from('profiles').update({nutrition_program:prog}).eq('id',p.id);
+    if(error) throw error;
+  }catch(e){ console.error('nutrition_program güncellenemedi:', e); alert('Kaydedilemedi: '+e.message); return false; }
+  p.nutrition_program = prog;
+  const idx = allProfiles.findIndex(x=>x.id===p.id);
+  if(idx>=0) allProfiles[idx] = {...allProfiles[idx], nutrition_program: prog};
+  const nd = await loadNutrition(p.id, todayStr());
+  nd.targets = {kcal:update.newKcal, protein:update.protein, carb:update.carb, fat:update.fat};
+  await saveNutrition(p.id, todayStr());
+  await recordAdaptiveSuggestion(p.id, update, true);
+  return true;
+}
+async function recordAdaptiveSuggestion(userId, update, applied){
+  await appendTargetHistory(userId, {
+    date: todayStr(), oldKcal: update.oldKcal, newKcal: update.newKcal,
+    formulaTDEE: update.formulaTDEE, measuredTDEE: update.measuredTDEE, adaptiveTDEE: update.adaptiveTDEE,
+    confidence: update.confidence, applied: !!applied, trendMismatch: !!update.trendMismatch,
+  });
+  markAdaptiveLastRun();
+}
+
+let _adaptivePendingUpdate = null;
+// Profil sekmesindeki "🔄 Hedefi Güncelle" butonu (hem check-in akışı hem
+// bu buton AYNI bu fonksiyonu/sonucu kullanır - bkz. openCheckinModal).
+async function triggerAdaptiveUpdate(){
+  const p = activeProfile();
+  if(!p) return;
+  const btn = document.getElementById('adaptiveUpdateBtn');
+  if(btn){ btn.disabled=true; btn.textContent='Hesaplanıyor...'; }
+  const result = await computeAdaptiveCalorieSuggestion(p);
+  if(result.status!=='ok'){
+    _adaptivePendingUpdate = null;
+    renderAdaptiveCalorieCard(p, {insufficient:result});
+    return;
+  }
+  const history = loadTargetHistory();
+  const prevTargetKcal = (p.nutrition_program && p.nutrition_program.kcal) || 0;
+  const priorMismatches = _countRecentAdaptiveMismatches(history);
+  const update = computeAdaptiveTargetUpdate(p, result, prevTargetKcal, priorMismatches);
+  const settings = loadAdaptiveCalorieSettings();
+  if(settings.autoApply){
+    await applyAdaptiveCalorieTarget(update);
+    _adaptivePendingUpdate = null;
+    renderAdaptiveCalorieCard(p);
+    showAdaptiveToast(`✅ Hedef güncellendi: ${update.oldKcal||'—'} → ${update.newKcal} kcal`);
+  } else {
+    _adaptivePendingUpdate = update;
+    renderAdaptiveCalorieCard(p, {pendingUpdate:update});
+  }
+}
+async function confirmApplyAdaptiveSuggestion(fromCheckin){
+  const update = fromCheckin ? (_checkinAdaptive && _checkinAdaptive.update) : _adaptivePendingUpdate;
+  if(!update) return;
+  const ok = await applyAdaptiveCalorieTarget(update);
+  if(!ok) return;
+  if(fromCheckin){
+    _checkinAdaptive = {applied:true, update};
+    const el=document.getElementById('checkinAdaptiveCard'); if(el) el.innerHTML=adaptiveSuggestionCardHtml(_checkinAdaptive);
+  } else {
+    _adaptivePendingUpdate = null;
+  }
+  renderAdaptiveCalorieCard(activeProfile());
+  showAdaptiveToast(`✅ Hedef güncellendi: ${update.oldKcal||'—'} → ${update.newKcal} kcal`);
+}
+async function dismissAdaptiveSuggestion(fromCheckin){
+  const update = fromCheckin ? (_checkinAdaptive && _checkinAdaptive.update) : _adaptivePendingUpdate;
+  const p = activeProfile();
+  if(update && p) await recordAdaptiveSuggestion(p.id, update, false);
+  if(fromCheckin){
+    _checkinAdaptive = null;
+    const el=document.getElementById('checkinAdaptiveCard'); if(el) el.innerHTML='';
+  } else {
+    _adaptivePendingUpdate = null;
+  }
+  renderAdaptiveCalorieCard(p);
+}
+let _adaptiveExplainerOpen = false;
+function toggleAdaptiveExplainer(){
+  _adaptiveExplainerOpen = !_adaptiveExplainerOpen;
+  renderAdaptiveCalorieCard(activeProfile());
+}
+
+function adaptiveSuggestionReasonText(u){
+  const dir = u.trendKgPerWeek<-0.05?'düşüyor':u.trendKgPerWeek>0.05?'artıyor':'sabit kalıyor';
+  return `Son haftalarda ortalama ~${u.measuredTDEE} kcal gerçek harcama ölçüldü (formül tahmini ${u.formulaTDEE} kcal'di), kilon haftada ~${Math.abs(u.trendKgPerWeek)} kg ${dir}.`;
+}
+// Hem profil sekmesindeki karttan hem Haftalık Check-in modalından ORTAK
+// kullanılır (fromCheckin: hangi "Uygula/Şimdi Değil" butonunun hangi
+// state'i (checkin vs profil) güncelleyeceğini bilmesi için).
+function adaptiveSuggestionCardHtml(adaptive, fromCheckin){
+  if(!adaptive) return '';
+  if(adaptive.insufficient){
+    const m = adaptive.insufficient.missing||{};
+    const parts=[];
+    if(m.program) parts.push('önce bir Beslenme Programı oluştur');
+    else if(m.profile) parts.push('profil bilgilerini (yaş/boy/kilo/cinsiyet) tamamla');
+    else {
+      if(m.days) parts.push(`${m.days} gün daha veri`);
+      if(m.intakeDays) parts.push(`${m.intakeDays} gün daha yemek logla`);
+      if(m.weighIns) parts.push(`${m.weighIns} tartı daha gir`);
+    }
+    return `<div style="background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:14px;margin-top:12px">
+      <div style="font-size:12px;font-weight:700;color:var(--muted)">📊 Adaptif Hedef - Yeterli Veri Yok</div>
+      <div style="font-size:11px;color:var(--text-sub);margin-top:4px">${parts.join(', ')||'Daha fazla veri gerekiyor.'}</div>
+    </div>`;
+  }
+  const u = adaptive.update;
+  if(!u) return '';
+  if(adaptive.applied){
+    return `<div style="background:rgba(34,197,94,.1);border:1px solid rgba(34,197,94,.3);border-radius:12px;padding:14px;margin-top:12px">
+      <div style="font-size:12px;font-weight:700;color:#22c55e">✅ Hedef otomatik güncellendi</div>
+      <div style="font-size:12px;color:var(--text-sub);margin-top:4px">${u.oldKcal||'—'} → <b style="color:var(--text)">${u.newKcal} kcal</b></div>
+    </div>`;
+  }
+  const confColor = u.confidence==='Yüksek'?'#22c55e':u.confidence==='Orta'?'#f7c948':'#ff5c38';
+  return `<div style="background:var(--surface2);border:1px solid rgba(232,93,4,.3);border-radius:12px;padding:14px;margin-top:12px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+      <div style="font-size:12px;font-weight:700;color:var(--acc)">🎯 Yeni Hedef Önerisi</div>
+      <span style="font-size:9px;padding:3px 8px;border-radius:999px;background:${confColor}22;color:${confColor};border:1px solid ${confColor}44">${u.confidence} Güven</span>
+    </div>
+    <div style="font-size:11px;color:var(--text-sub);margin-bottom:8px;line-height:1.5">${adaptiveSuggestionReasonText(u)}</div>
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+      <div style="text-align:center;flex:1"><div style="font-size:11px;color:var(--muted)">Eski</div><div style="font-size:16px;font-weight:700;color:var(--text-sub)">${u.oldKcal||'—'}</div></div>
+      <div style="font-size:16px;color:var(--muted)">→</div>
+      <div style="text-align:center;flex:1"><div style="font-size:11px;color:var(--muted)">Yeni</div><div style="font-size:18px;font-weight:700;color:var(--acc)">${u.newKcal}</div></div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:10px;text-align:center">
+      <div><div style="font-size:13px;font-weight:700;color:#ef4444">${u.protein}g</div><div style="font-size:8px;color:var(--muted)">PROTEİN</div></div>
+      <div><div style="font-size:13px;font-weight:700;color:#f59e0b">${u.fat}g</div><div style="font-size:8px;color:var(--muted)">YAĞ</div></div>
+      <div><div style="font-size:13px;font-weight:700;color:#22c55e">${u.carb}g</div><div style="font-size:8px;color:var(--muted)">KARB</div></div>
+    </div>
+    ${u.warning?`<div style="font-size:11px;color:#f7c948;margin-bottom:8px">⚠️ ${u.warning}</div>`:''}
+    <div style="display:flex;gap:8px">
+      <button class="btn btn-outline btn-sm" style="flex:1" onclick="dismissAdaptiveSuggestion(${fromCheckin?'true':'false'})">Şimdi Değil</button>
+      <button class="btn btn-acc btn-sm" style="flex:1" onclick="confirmApplyAdaptiveSuggestion(${fromCheckin?'true':'false'})">Uygula</button>
+    </div>
+  </div>`;
+}
+// Son 8 target_history kaydının kcal değerlerinden basit bir SVG sparkline.
+function adaptiveSparklineSvg(history){
+  const points = history.slice(-8).map(h=>h.newKcal).filter(v=>v>0);
+  if(points.length<2) return '';
+  const min = Math.min(...points), max = Math.max(...points);
+  const range = (max-min)||1;
+  const w=240, h=40, pad=4;
+  const stepX = (w-pad*2)/(points.length-1);
+  const coords = points.map((v,i)=>{
+    const x = pad + i*stepX;
+    const y = pad + (1-(v-min)/range)*(h-pad*2);
+    return `${Math.round(x)},${Math.round(y)}`;
+  });
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="display:block;margin-top:6px">
+    <polyline points="${coords.join(' ')}" fill="none" stroke="var(--acc)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    ${coords.map(c=>`<circle cx="${c.split(',')[0]}" cy="${c.split(',')[1]}" r="2.5" fill="var(--acc)"/>`).join('')}
+  </svg>`;
+}
+// Profil sekmesindeki "Adaptif Kalori" kartı - SENKRON render (ağ çağrısı
+// yapmaz, sadece profile/localStorage'daki MEVCUT veriyi gösterir). extra:
+// {pendingUpdate} (buton az önce hesapladı, henüz uygulanmadı) ya da
+// {insufficient} (buton az önce "yeterli veri yok" sonucunu döndürdü).
+function renderAdaptiveCalorieCard(p, extra){
+  const el = document.getElementById('adaptiveCalorieCard');
+  if(!el || !p) return;
+  const prog = p.nutrition_program;
+  if(!prog){
+    el.innerHTML = '';
+    return;
+  }
+  const history = loadTargetHistory();
+  const last = history[history.length-1];
+  const settings = loadAdaptiveCalorieSettings();
+  const daysSince = daysSinceAdaptiveLastRun();
+  const cooldownLeft = Math.max(0, 7-daysSince);
+  const btnDisabled = cooldownLeft>0 && !(extra&&(extra.pendingUpdate||extra.insufficient));
+  const sparkline = adaptiveSparklineSvg(history);
+  const dataQualityTxt = last ? `${last.confidence} Güven` : 'Henüz hesaplanmadı';
+  const confColor = last ? (last.confidence==='Yüksek'?'#22c55e':last.confidence==='Orta'?'#f7c948':'#ff5c38') : 'var(--muted)';
+  let extraHtml = '';
+  if(extra && extra.pendingUpdate) extraHtml = adaptiveSuggestionCardHtml({update:extra.pendingUpdate}, false);
+  else if(extra && extra.insufficient) extraHtml = adaptiveSuggestionCardHtml({insufficient:extra.insufficient}, false);
+  el.innerHTML = `<div class="prof-section">
+    <h3>📈 Adaptif Kalori</h3>
+    <div style="font-size:11px;color:var(--text-sub);margin-bottom:10px;line-height:1.5">Kalori hedefin artık sabit değil - her hafta gerçek kilo trendinden ve yediğinden ölçülen harcamana göre güncellenir.</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:10px;text-align:center">
+      <div><div style="font-size:14px;font-weight:700;color:var(--text-sub)">${prog.tdee||'—'}</div><div style="font-size:8px;color:var(--muted);text-transform:uppercase">Formül TDEE</div></div>
+      <div><div style="font-size:14px;font-weight:700;color:var(--text-sub)">${last?last.measuredTDEE:'—'}</div><div style="font-size:8px;color:var(--muted);text-transform:uppercase">Ölçülen TDEE</div></div>
+      <div><div style="font-size:14px;font-weight:700;color:var(--acc)">${prog.kcal}</div><div style="font-size:8px;color:var(--muted);text-transform:uppercase">Kullanılan</div></div>
+    </div>
+    <div style="font-size:11px;color:var(--text-sub);margin-bottom:6px">Veri kalitesi: <b style="color:${confColor}">${dataQualityTxt}</b></div>
+    ${sparkline?`<div style="margin-bottom:6px">${sparkline}</div>`:''}
+    ${extraHtml}
+    <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text);margin:12px 0 10px;cursor:pointer">
+      <input type="checkbox" ${settings.autoApply?'checked':''} onchange="setAdaptiveAutoApply(this.checked)"> Otomatik uygula (check-in'de sessizce güncelle)
+    </label>
+    <button id="adaptiveUpdateBtn" class="btn btn-outline" style="width:100%" ${btnDisabled?'disabled':''} onclick="triggerAdaptiveUpdate()">🔄 ${btnDisabled?`Hedefi Güncelle (${cooldownLeft} gün sonra)`:'Hedefi Güncelle'}</button>
+    <button class="btn btn-outline btn-sm" style="width:100%;margin-top:8px" onclick="toggleAdaptiveExplainer()">${_adaptiveExplainerOpen?'▲':'▼'} Nasıl çalışıyor?</button>
+    ${_adaptiveExplainerOpen?`<div style="font-size:11px;color:var(--text-sub);line-height:1.6;margin-top:8px;padding:10px;background:var(--surface2);border-radius:8px">
+      Mifflin-St Jeor formülü sadece bir BAŞLANGIÇ tahmini. Her hafta son ${ADAPTIVE_WINDOW_DAYS_DEFAULT} günün kilo trendi (ağırlıklı ortalama, su tutulumu gibi ani sıçramalar otomatik elenir) ve yediğin ortalama kalori kullanılarak GERÇEK harcaman (TDEE) ölçülür. Ne kadar çok veri girersen (tartı + yemek logu), ölçülen değere o kadar güvenilir - az veri varken formül ağır basar. Hedef, bu "adaptif TDEE"den hedef hızına göre hesaplanır; hafta başına en fazla 200 kcal değişir.
+    </div>`:''}
+  </div>`;
 }
 
 // ===== Hoş Geldin Onboarding (tek ekran) =====
@@ -12497,6 +13075,45 @@ function initPullToRefresh(){
 initPullToRefresh();
 
 handleHashParams();
+
+// ── ADAPTİF KALORİ KENDİ-KENDİNİ-TEST (?test=1 ile konsoldan çalışır) ──
+// 3 sentetik senaryo: koruma, 2000kcal'de düzenli 0.5kg/hafta kilo kaybı,
+// yetersiz veri. calcAdaptiveTDEE SAF olduğu için Supabase/DOM'a hiç
+// dokunmadan doğrudan çağrılabiliyor - "today" parametresiyle sabit bir
+// referans tarih verilerek gerçek saate bağımlılık ortadan kaldırılıyor.
+function runAdaptiveCalorieSelfTest(){
+  const today = new Date('2026-06-28T00:00:00');
+  const ds = d => localDateStr(d);
+  console.log('%c── Adaptif Kalori Kendi-Kendini-Test ──', 'color:#e85d04;font-weight:bold');
+
+  // 1) KORUMA: kilo ~80kg sabit, 2200kcal ortalama alım, formül de 2200.
+  let weights=[], intakes=[];
+  for(let i=27;i>=0;i-=3){ const d=new Date(today); d.setDate(today.getDate()-i); weights.push({date:ds(d), kg: 80+(i%2===0?0.1:-0.1)}); }
+  for(let i=0;i<24;i++){ const d=new Date(today); d.setDate(today.getDate()-i); intakes.push({date:ds(d), kcal:2200}); }
+  const r1 = calcAdaptiveTDEE({weights, intakes, formulaTDEE:2200, bmr:1700, today});
+  console.assert(r1.status==='ok', '[Test 1] status ok olmalı', r1);
+  console.assert(Math.abs(r1.trendKgPerWeek) < 0.2, '[Test 1] trend neredeyse düz olmalı', r1.trendKgPerWeek);
+  console.assert(Math.abs(r1.adaptiveTDEE-2200) < 150, '[Test 1] adaptiveTDEE ~2200 civarı olmalı', r1.adaptiveTDEE);
+  console.log('Test 1 (koruma):', r1.status==='ok' ? '✅' : '❌', r1);
+
+  // 2) DÜZENLİ KİLO KAYBI: 80kg -> 78kg (28 günde, ~0.5kg/hafta), 2000kcal.
+  weights=[]; intakes=[];
+  for(let i=28;i>=0;i-=2){ const d=new Date(today); d.setDate(today.getDate()-i); weights.push({date:ds(d), kg:Math.round((80-(28-i)*(2/28))*10)/10}); }
+  for(let i=0;i<24;i++){ const d=new Date(today); d.setDate(today.getDate()-i); intakes.push({date:ds(d), kcal:2000}); }
+  const r2 = calcAdaptiveTDEE({weights, intakes, formulaTDEE:2300, bmr:1600, today});
+  console.assert(r2.status==='ok', '[Test 2] status ok olmalı', r2);
+  console.assert(r2.trendKgPerWeek < -0.2, '[Test 2] trend negatif (kilo kaybı) olmalı', r2.trendKgPerWeek);
+  console.assert(r2.measuredTDEE > 2000, '[Test 2] ölçülen TDEE alımdan (2000) yüksek olmalı (kilo düşüyor)', r2.measuredTDEE);
+  console.log('Test 2 (düzenli kayıp):', r2.status==='ok' ? '✅' : '❌', r2);
+
+  // 3) YETERSİZ VERİ: sadece 2 tartı, 3 yemek günü.
+  weights=[{date:ds(today), kg:80},{date:ds(new Date(today.getTime()-5*86400000)), kg:80.5}];
+  intakes=[0,1,2].map(i=>({date:ds(new Date(today.getTime()-i*86400000)), kcal:2000}));
+  const r3 = calcAdaptiveTDEE({weights, intakes, formulaTDEE:2200, bmr:1700, today});
+  console.assert(r3.status==='insufficient', '[Test 3] status insufficient olmalı', r3);
+  console.log('Test 3 (yetersiz veri):', r3.status==='insufficient' ? '✅' : '❌', r3);
+}
+if(new URLSearchParams(location.search).get('test')==='1'){ runAdaptiveCalorieSelfTest(); }
 
     if('serviceWorker' in navigator){
       window.addEventListener('load', () => {
