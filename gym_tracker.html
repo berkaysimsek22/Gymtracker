@@ -3993,7 +3993,7 @@ function openDayOverrideModal(di){
     type: base.type==='cardio' ? 'hiit' : (base.type||'full'),
     name: base.name||'',
     dayLabel: prog[di].day,
-    exercises: (base.exercises||[]).map(e=>({name:e.name, sets:e.sets||3, reps:e.reps||'10'})),
+    exercises: (base.exercises||[]).map(e=>({name:e.name, muscle:e.muscle||'', sets:e.sets||3, reps:e.reps||'10', restSec:e.restSec||90, tip:e.tip||null})),
     hiit: {work:(base.hiit&&base.hiit.work)||40, rest:(base.hiit&&base.hiit.rest)||20, rounds:(base.hiit&&base.hiit.rounds)||8},
     amrap: {timeCapSec:(base.amrap&&base.amrap.timeCapSec)||1200, exercises:((base.amrap&&base.amrap.exercises)||[]).map(e=>({name:e.name,reps:e.reps}))},
   };
@@ -4099,7 +4099,7 @@ async function saveDayOverrideFromModal(){
   if(!st) return;
   const dayData = {type:st.type, name:st.name||'Antrenman', day:st.dayLabel, warmup:null};
   if(st.type==='full'){
-    dayData.exercises = st.exercises.filter(e=>e.name.trim()).map(e=>({name:e.name.trim(), muscle:'', sets:e.sets||3, reps:e.reps||'10', restSec:90}));
+    dayData.exercises = st.exercises.filter(e=>e.name.trim()).map(e=>({name:e.name.trim(), muscle:e.muscle||'', sets:e.sets||3, reps:e.reps||'10', restSec:e.restSec||90, tip:e.tip||null}));
     if(!dayData.exercises.length){ alert('En az bir egzersiz ekle.'); return; }
   } else if(st.type==='rest'){
     dayData.exercises=[];
