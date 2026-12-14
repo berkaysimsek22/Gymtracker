@@ -1084,6 +1084,7 @@ async function loadProfile() {
   await loadProgramForUser(currentProfile.id);
   await loadSessionLogs(currentProfile.id);
   await loadDayOverrides(currentProfile.id);
+  await loadSavedSplits(currentProfile.id);
   showMainApp();
   loadExerciseGifCache(); // arka planda, bekletmeden - tablo bos/yoksa sessizce atlanir
   // If came from password reset link, show change password modal
@@ -1753,6 +1754,7 @@ async function switchViewUser(userId) {
   // kullanicinin override'i bu kullanicininmis gibi gorunebilirdi.
   dayOverrideCache = {};
   await loadDayOverrides(userId);
+  await loadSavedSplits(userId);
   const _todayJS = new Date().getDay();
   curDay = _todayJS === 0 ? 6 : _todayJS - 1;
   editMode = false;
@@ -6976,11 +6978,104 @@ const POPULAR_SPLITS = [
     ]},
 ];
 
+// ── KAYITLI SPLİT'LER ──
+// Kullanıcının kendi (uyguladığı) programını "💾 Split Olarak Kaydet" ile
+// kaydedip sonra Split listesinden POPULAR_SPLITS gibi DOĞRUDAN seçip
+// önizleyip/uygulayabilmesi için. Supabase tablosu (Supabase SQL Editor'de
+// scripts/saved-splits-table.sql çalıştırılmalı): saved_splits (id,
+// user_id, name, schedule jsonb, created_at). Bu sandbox kullanıcının
+// gerçek Supabase projesine erişemediği için tablo henüz yoksa/hata
+// olursa localStorage 'savedSplits' dizisine düşülür.
+let savedSplits = [];
+function loadSavedSplitsLocal(){
+  try{ return JSON.parse(localStorage.getItem('savedSplits')||'[]'); }catch(e){ console.error('savedSplits okunamadı:', e); return []; }
+}
+function saveSavedSplitsLocal(list){
+  try{ localStorage.setItem('savedSplits', JSON.stringify(list)); }catch(e){ console.error('savedSplits kaydedilemedi:', e); }
+}
+async function loadSavedSplits(userId){
+  savedSplits = loadSavedSplitsLocal();
+  if(!userId) return;
+  try{
+    const {data, error} = await sb.from('saved_splits').select('*').eq('user_id', userId).order('created_at', {ascending:false});
+    if(error) throw error;
+    if(data){
+      savedSplits = data.map(r=>({id:r.id, name:r.name, createdAt:r.created_at, schedule:r.schedule}));
+      saveSavedSplitsLocal(savedSplits);
+    }
+  }catch(e){ console.error('saved_splits Supabase okuma hatası (scripts/saved-splits-table.sql çalıştırılmamış olabilir), localStorage kullanılıyor:', e); }
+}
+async function saveCurrentProgramAsSplit(){
+  const p = activeProfile();
+  if(!p || !_woSchedule) return;
+  const defaultName = `Splitim ${new Date().toLocaleDateString('tr-TR')}`;
+  const name = prompt('Split için bir isim ver:', defaultName);
+  if(!name || !name.trim()) return;
+  const entry = {id:'local_'+Date.now(), name:name.trim(), createdAt:new Date().toISOString(), schedule:dc(_woSchedule)};
+  savedSplits = [entry, ...savedSplits];
+  saveSavedSplitsLocal(savedSplits);
+  try{
+    const {data, error} = await sb.from('saved_splits').insert({user_id:p.id, name:entry.name, schedule:entry.schedule}).select().single();
+    if(error) throw error;
+    if(data){ entry.id = data.id; saveSavedSplitsLocal(savedSplits); }
+  }catch(e){ console.error('saved_splits Supabase kaydı başarısız (scripts/saved-splits-table.sql çalıştırılmamış olabilir), sadece localStorage\'a yazıldı:', e); }
+  const t=document.createElement('div');
+  t.style.cssText='position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid rgba(232,93,4,.3);border-radius:12px;padding:12px 20px;z-index:500;font-size:13px;color:#e85d04;white-space:nowrap;max-width:90vw;text-overflow:ellipsis;overflow:hidden';
+  t.textContent=`✅ "${entry.name}" split olarak kaydedildi`;
+  document.body.appendChild(t);
+  setTimeout(()=>t.remove(),2500);
+}
+async function deleteSavedSplit(id, e){
+  if(e) e.stopPropagation();
+  if(!confirm('Bu kayıtlı split silinsin mi?')) return;
+  savedSplits = savedSplits.filter(s=>s.id!==id);
+  saveSavedSplitsLocal(savedSplits);
+  try{ const {error} = await sb.from('saved_splits').delete().eq('id', id); if(error) throw error; }
+  catch(e2){ console.error('saved_splits silme hatası:', e2); }
+  renderWoSplit(document.getElementById('woContent'));
+}
+function showSavedSplitDetail(id){
+  const s = savedSplits.find(x=>x.id===id);
+  if(!s) return;
+  _woSplitMeta = {id:'saved_'+s.id, name:s.name, tagline:'Kendi kaydettiğin split.', savedSplitId:s.id};
+  _woShowAlt = false;
+  _woSchedule = dc(s.schedule);
+  renderWoWeekTable();
+}
+async function applySavedSplit(id){
+  const split = savedSplits.find(s=>s.id===id);
+  const p = activeProfile();
+  if(!split || !p) return;
+  showApplySplitDayPicker(split.schedule, split.name, (startIdx)=>doApplySavedSplit(split, startIdx));
+}
+async function doApplySavedSplit(split, startIdx){
+  const p = activeProfile();
+  if(!p) return;
+  const todayIdx = new Date().getDay()===0?6:new Date().getDay()-1;
+  programs[p.id] = rotateScheduleToStartDay(split.schedule, startIdx, todayIdx);
+  delete altPrograms[p.id];
+  await saveProgram(p.id);
+  curDay = todayIdx;
+  showScreen('workout', navBtnFor('workout'));
+  renderAll();
+  const t=document.createElement('div');
+  t.style.cssText='position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid rgba(232,93,4,.3);border-radius:12px;padding:12px 20px;z-index:500;font-size:13px;color:#e85d04;white-space:nowrap';
+  t.textContent=`🚀 ${split.name} uygulandı!`;
+  document.body.appendChild(t);
+  setTimeout(()=>t.remove(),3000);
+}
+
 function renderWoSplit(el){
   const cards = POPULAR_SPLITS.map(s=>`<button class="wo-split-pick" onclick="showPopularSplitDetail('${s.id}')">
     <div class="n">${s.name} <span style="color:var(--muted);font-weight:400;font-size:11px">· ${s.days} gün</span></div>
     <div class="d">${s.tagline}</div>
   </button>`).join('');
+  const savedCards = savedSplits.map(s=>`<button class="wo-split-pick" style="position:relative" onclick="showSavedSplitDetail('${s.id}')">
+    <div class="n">💾 ${s.name}</div>
+    <div class="d">${new Date(s.createdAt).toLocaleDateString('tr-TR')} tarihinde kaydedildi</div>
+    <span onclick="deleteSavedSplit('${s.id}', event)" style="position:absolute;top:10px;right:10px;color:#ff5c38;font-size:14px;cursor:pointer;padding:4px" title="Sil">🗑</span>
+  </button>`).join('');
+  const savedSection = savedSplits.length ? `<div style="font-size:10px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);margin:16px 0 8px">Kayıtlı Split'lerim</div>${savedCards}` : '';
   el.innerHTML = `<div class="wo-section">
     <button class="wo-split-pick" style="border-color:rgba(232,93,4,.3)" onclick="renderMyCurrentProgram()">
       <div class="n">📌 Şu Anki Programım</div>
@@ -6990,6 +7085,7 @@ function renderWoSplit(el){
       <div class="n">🛠 Kendi Split'imi Oluştur</div>
       <div class="d">Gün sayısı ve önceliğine göre başlangıç şablonu oluştur, sonra kendine göre düzenle.</div>
     </button>
+    ${savedSection}
     <div style="font-size:10px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);margin:16px 0 8px">Popüler Split'ler</div>
     ${cards}
   </div>`;
@@ -7574,10 +7670,20 @@ function renderWoWeekTable(){
   if(!el) return;
   const schedule = _woSchedule;
   if(!schedule || !schedule.length){ el.innerHTML = `<button class="btn btn-outline btn-sm" onclick="renderWoSplit(document.getElementById('woContent'))">← Split Listesi</button><div class="empty-state">Program yok.</div>`; return; }
+  // "Şu Anki Programım" görünümünde (canlı/aktif program, henüz
+  // UYGULANMAMIŞ bir split önizlemesi değil) gün etiketine dokununca o
+  // günü başka bir güne taşıyabilsin diye (changeDay ile AYNI mekanizma,
+  // bkz. gün başlığındaki Pazartesi..Pazar seçicisi) - split önizlemelerinde
+  // henüz gerçek takvim tarihleriyle bir bağı olmadığı için bu kontrol
+  // sadece canlı programda anlamlı.
+  const canEditDays = !_woSplitMeta && canEdit();
   const rows = schedule.map((day,i)=>{
     const {isRest, typeLabel, count} = _woDayMeta(day);
+    const dayCell = canEditDays
+      ? `<div class="d" onclick="event.stopPropagation();showWoRowDayPicker(${i})" style="cursor:pointer;text-decoration:underline dotted" title="Bu günü başka bir güne taşı">${(day.day||'').substring(0,3)}</div>`
+      : `<div class="d">${(day.day||'').substring(0,3)}</div>`;
     return `<div class="wo-week-row${isRest?' rest':''}" ${isRest?'':`onclick="showWoDayDetail(${i})"`}>
-      <div class="d">${(day.day||'').substring(0,3)}</div>
+      ${dayCell}
       <div class="n">${day.name}</div>
       <div class="t">${typeLabel}</div>
       <div class="c">${count}</div>
@@ -7586,13 +7692,18 @@ function renderWoWeekTable(){
   }).join('');
   const altToggle = _woSplitMeta?.altSchedule ? `<button class="btn btn-outline btn-sm" style="margin-bottom:10px" onclick="toggleWoAltPreview()">🔁 ${_woShowAlt?'Hafta A\'yı Gör':'Hafta B\'yi Gör'} <span style="color:var(--muted);font-weight:400">(şu an: Hafta ${_woShowAlt?'B':'A'})</span></button>` : '';
   const header = _woSplitMeta ? `<h3 style="font-family:'Inter',sans-serif;font-weight:700;font-size:24px;letter-spacing:.5px">${_woSplitMeta.name}</h3><p style="font-size:11px;color:var(--muted);margin:4px 0 14px;line-height:1.6">${_woSplitMeta.tagline}</p>${altToggle}` : '';
-  const applyBtn = _woSplitMeta && canEdit() ? `<button class="btn btn-acc" style="width:100%;margin-top:12px" onclick="${_woSplitMeta.isCustom?'applyCustomSplit()':`applyPopularSplit('${_woSplitMeta.id}')`}">🚀 Bu Split'i Uygula</button>` : '';
+  const applyAction = _woSplitMeta?.isCustom ? 'applyCustomSplit()' : _woSplitMeta?.savedSplitId ? `applySavedSplit('${_woSplitMeta.savedSplitId}')` : `applyPopularSplit('${_woSplitMeta?.id}')`;
+  const applyBtn = _woSplitMeta && canEdit() ? `<button class="btn btn-acc" style="width:100%;margin-top:12px" onclick="${applyAction}">🚀 Bu Split'i Uygula</button>` : '';
   const analyzeBtn = `<button class="btn btn-outline btn-sm" style="width:100%;margin-top:12px" onclick="showProgramMuscleAnalysis()">📊 Analizi Gör</button>`;
   // "Şu Anki Programım" görünümünde (henüz UYGULANMAMIŞ bir split önizlemesi
   // değil, canlı/aktif program) başka bir split'e geçmek için tek dokunuşluk
   // kısayol - eskiden sadece "← Split Listesi"yle geri çıkıp oradan
   // seçilebiliyordu, buton olarak ayrıca da gösteriliyor.
   const changeSplitBtn = (!_woSplitMeta && canEdit()) ? `<button class="btn btn-outline btn-sm" style="width:100%;margin-top:10px" onclick="renderWoSplit(document.getElementById('woContent'))">🔁 Split'i Değiştir</button>` : '';
+  // Kullanıcı isteği - "split olarak eklenebilme/direkt seçilebilme" - canlı
+  // programı bir split olarak kaydedip sonra Split listesinden POPULAR_SPLITS
+  // gibi doğrudan seçebilsin diye.
+  const saveSplitBtn = (!_woSplitMeta && canEdit()) ? `<button class="btn btn-outline btn-sm" style="width:100%;margin-top:10px" onclick="saveCurrentProgramAsSplit()">💾 Split Olarak Kaydet</button>` : '';
   const backAction = _woSplitMeta?.fromMuscleFirst ? 'renderMuscleFirstBuilder()' : _woSplitMeta?.isCustom ? 'renderCustomSplitBuilder()' : `renderWoSplit(document.getElementById('woContent'))`;
   const backLabel = _woSplitMeta?.fromMuscleFirst ? 'Kas Grubu Bazlı Oluştur' : _woSplitMeta?.isCustom ? 'Gün/Öncelik Seçimi' : 'Split Listesi';
   el.innerHTML = `<button class="btn btn-outline btn-sm" style="margin-bottom:12px" onclick="${backAction}">← ${backLabel}</button>
@@ -7600,7 +7711,34 @@ function renderWoWeekTable(){
     <div class="wo-week-table">${rows}</div>
     ${analyzeBtn}
     ${changeSplitBtn}
+    ${saveSplitBtn}
     ${applyBtn}`;
+}
+// Gün satırındaki gün kısaltmasına dokununca açılır - CUSTOM_SPLIT_WEEK_DAYS'ten
+// birini seçince changeDay (gün başlığındaki Pazartesi..Pazar seçiciyle AYNI
+// rotasyon mekanizması) çağrılır, sonra _woSchedule (activeProgram()'ın
+// REFERANSINI tutuyordu, changeDay ise YENİ bir dizi atadığı için) tazelenip
+// bu ekran (Workouts > Split, renderDayContent/renderWeekGrid DEĞİL) yeniden çizilir.
+function showWoRowDayPicker(i){
+  document.getElementById('woRowDayPickerModal')?.remove();
+  const modal = document.createElement('div');
+  modal.id = 'woRowDayPickerModal';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;z-index:900;padding:16px';
+  modal.onclick = (e)=>{ if(e.target===modal) modal.remove(); };
+  const opts = CUSTOM_SPLIT_WEEK_DAYS.map((d,idx)=>`<button class="btn ${idx===i?'btn-acc':'btn-outline'} btn-sm" style="width:100%;margin-bottom:6px;text-align:left" onclick="changeDayFromWoWeekTable(${i},'${d}')">${d}${idx===i?' (şu an burada)':''}</button>`).join('');
+  modal.innerHTML = `<div style="background:#141414;border:1px solid rgba(232,93,4,.25);border-radius:16px;padding:20px;max-width:320px;width:100%;max-height:80vh;overflow-y:auto">
+    <h3 style="font-size:15px;font-weight:700;margin-bottom:6px">Bu gün hangi güne taşınsın?</h3>
+    <p style="font-size:11px;color:var(--muted);margin-bottom:12px;line-height:1.5">Farklı bir gün seçersen aradaki günler (dinlenme günleri dahil) otomatik kayar.</p>
+    ${opts}
+    <button class="btn btn-outline btn-sm" style="width:100%;margin-top:4px" onclick="document.getElementById('woRowDayPickerModal').remove()">İptal</button>
+  </div>`;
+  document.body.appendChild(modal);
+}
+function changeDayFromWoWeekTable(i, newDay){
+  document.getElementById('woRowDayPickerModal')?.remove();
+  changeDay(i, newDay);
+  _woSchedule = activeProgram();
+  renderWoWeekTable();
 }
 
 let _woDayDetailIdx = null;
@@ -9257,7 +9395,7 @@ function showMuscleVisual(activeMuscles, muscleSets, muscleExercises, mode, effR
     glute_max:'Glute Maximus',glute_med:'Glute Medius',quad:'Quadriceps',
     hamstring:'Hamstring',chest:'Pectoral',lat:'Latissimus Dorsi',
     mid_back:'Mid Back · Traps',front_delt:'Ön Deltoid',side_delt:'Yan Deltoid',
-    rear_delt:'Arka Deltoid',biceps:'Biceps',triceps:'Triceps',abs:'Core · Abs',calves:'Baldır'
+    rear_delt:'Arka Deltoid',biceps:'Biceps',triceps:'Triceps',abs:'Core · Abs',calves:'Baldır',forearm:'Ön Kol'
   };
   // Once genel bolge (chest/leg/glute/arm...), sonra o bolgede EN COK
   // calisan (set sayisina gore) izole kas - "izole kas tek basina liste
@@ -9268,7 +9406,7 @@ function showMuscleVisual(activeMuscles, muscleSets, muscleExercises, mode, effR
     chest:'Göğüs',
     lat:'Sırt', mid_back:'Sırt',
     front_delt:'Omuz', side_delt:'Omuz', rear_delt:'Omuz',
-    biceps:'Kol', triceps:'Kol',
+    biceps:'Kol', triceps:'Kol', forearm:'Kol',
     quad:'Bacak', hamstring:'Bacak', calves:'Bacak',
     glute_max:'Kalça', glute_med:'Kalça',
     abs:'Karın',
