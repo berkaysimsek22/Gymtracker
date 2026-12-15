@@ -3921,6 +3921,21 @@ async function loadDayOverrides(userId){
 function getDayOverride(di){
   return dayOverrideCache[localDateStr(dateForDayIndex(di))] || null;
 }
+// renderDayContent EKRANDA gosterilecek gunu hep override-aware secerken
+// (isOverride ? dayOverride.day_data : prog[di]) toggleSet/autoFinishIfAllSetsDone/
+// computeFinishDayStats/confirmFinishDay/finishDay/confirmUnfinishDay/
+// showExerciseDetailModal/clearDayConfirm gibi FONKSIYONLAR hala DOGRUDAN
+// activeProgram()[di]'yi (BASE program) okuyordu - bir gun override edilmisse
+// (ör. normalde Rest/farkli bir Full gunu override ile FARKLI egzersizlere
+// cevrilmisse) bu fonksiyonlar EKRANDA GORUNENDEN FARKLI bir egzersiz
+// listesine/set sayisina gore calisiyordu: set_history'ye yanlis egzersiz
+// adi yaziliyor, "Gunu Tamamla" hacim/set sayisi yanlis hesaplaniyor, otomatik
+// tamamlama (autoFinishIfAllSetsDone) yanlis egzersiz listesine gore karar
+// veriyordu. Hepsi artik bu merkezi, override-aware yardimciyi kullanir.
+function effectiveDay(di){
+  const ov = getDayOverride(di);
+  return ov ? ov.day_data : activeProgram()[di];
+}
 async function saveDayOverride(dateStr, dayData){
   const uid = activeProfile()?.id;
   if(!uid) return false;
@@ -4481,7 +4496,7 @@ function groupSetHistoryByDay(rows){
 
 let _exDetail = null; // {name, dbRow, localRow, sessions, tab, chart}
 async function showExerciseDetailModal(di, ei){
-  const ex = activeProgram()[di]?.exercises?.[ei];
+  const ex = effectiveDay(di)?.exercises?.[ei];
   if(!ex) return;
   await showExerciseDetailModalByName(ex.name);
 }
@@ -4658,7 +4673,7 @@ async function toggleSet(uid,di,ei,si,rs){
   if(newDone){
     fields.done_at=new Date().toISOString();
     if(rs>0)startRest(rs);
-    const exName=activeProgram()[di]?.exercises?.[ei]?.name;
+    const exName=effectiveDay(di)?.exercises?.[ei]?.name;
     if(exName&&fields.weight)logSetHistory(uid,exName,fields.weight,fields.reps);
     // Manuel baslatilmamissa, gunun ilk set isaretlemesinde antrenman
     // zamanlayicisini otomatik baslat.
@@ -4672,7 +4687,7 @@ async function toggleSet(uid,di,ei,si,rs){
   const row=document.getElementById('sr_'+k),btn=document.getElementById('cb_'+k);
   if(newDone){row?.classList.add('sdone');if(btn){btn.classList.add('chk');btn.textContent='✓';}openRIRPopup(k);}
   else{row?.classList.remove('sdone');if(btn){btn.classList.remove('chk');btn.textContent='☐';}closeRIRPopup(k);}
-  const ex=activeProgram()[di].exercises[ei];let done=0;
+  const ex=effectiveDay(di).exercises[ei];let done=0;
   for(let s=0;s<ex.sets;s++){if(setCache[`${uid}_${di}_${ei}_${s}`]?.done)done++;}
   const mp=document.getElementById(`mp_${di}_${ei}`);if(mp){mp.textContent=`${done}/${ex.sets}`;mp.className=`meta-pill${done===ex.sets?' done-pill':''}`;}
   done===ex.sets?document.getElementById(`ec_${di}_${ei}`)?.classList.add('completed'):document.getElementById(`ec_${di}_${ei}`)?.classList.remove('completed');
@@ -4880,7 +4895,7 @@ async function clearDayConfirm(di){
   // Delete from Supabase
   await sb.from('workout_sets').delete().eq('user_id', uid).eq('day_index', storageDayIndex(uid, di));
   // Clear local cache
-  const prog = activeProgram()[di];
+  const prog = effectiveDay(di);
   if(prog && prog.exercises){
     prog.exercises.forEach((ex, ei) => {
       for(let s=0; s<ex.sets+3; s++){
@@ -5124,7 +5139,7 @@ function isDayDoneThisWeek(dayName, di){
 // ortak kullanilan hesaplama: toplam tamamlanan set, hacim, ve agirlik/tekrar
 // girilmeden isaretlenmis ("atlandı") setler.
 function computeFinishDayStats(di){
-  const prog=activeProgram()[di];
+  const prog=effectiveDay(di);
   const uid=activeProfile()?.id;
   let sets=0,vol=0;
   const skipped=[];
@@ -5148,7 +5163,7 @@ function computeFinishDayStats(di){
 // isDayDoneThisWeek kontrolu sayesinde bir kez tetiklendikten sonra (ör.
 // kullanici bir seti acip tekrar isaretlerse) tekrar tetiklenmez.
 async function autoFinishIfAllSetsDone(uid, di){
-  const prog = activeProgram()?.[di];
+  const prog = effectiveDay(di);
   if(!prog || prog.type!=='full' || !prog.exercises || !prog.exercises.length) return;
   if(isDayDoneThisWeek(prog.name, di)) return;
   const allDone = prog.exercises.every((ex,ei)=>{
@@ -5169,7 +5184,7 @@ async function autoFinishIfAllSetsDone(uid, di){
 }
 
 function confirmFinishDay(di){
-  const prog=activeProgram()[di];
+  const prog=effectiveDay(di);
   const {sets, vol, skipped} = computeFinishDayStats(di);
   if(skipped.length){
     const byEx={};
@@ -5201,7 +5216,7 @@ function confirmFinishDay(di){
 // tablosu icin. finishDay icinde renderDayContent'ten (setCache'i dokunmaz
 // ama yine de "en guncel veri" garantisi icin) ONCE cagrilir.
 function computeFinishDayExerciseSummary(di){
-  const prog=activeProgram()[di];
+  const prog=effectiveDay(di);
   const uid=activeProfile()?.id;
   const rows=[];
   prog.exercises.forEach((ex,ei)=>{
@@ -5314,7 +5329,7 @@ async function finishDay(di,sets,vol,skippedSets){
     alert('⚠️ Bazı setler internet bağlantısı sorunu yüzünden kaydedilemedi. Günü tamamlamadan önce bağlantını kontrol edip tekrar dene - "Günü Tamamla" butonuna tekrar basman yeterli.');
     return;
   }
-  const prog=activeProgram()[di],uid=activeProfile()?.id;
+  const prog=effectiveDay(di),uid=activeProfile()?.id;
   // Egzersiz/en iyi set ozeti, renderDayContent asagida ekrani yeniden
   // cizmeden ONCE cikariliyor - setCache'e dokunmuyor ama yine de en guncel
   // ani yakalamis oluyoruz.
@@ -5350,7 +5365,7 @@ async function undoFinish(logId){
 // "✓ Tamamlandı" butonuna (gun zaten tamamlanmisken) tekrar basilinca o
 // gunun tamamlanma kaydini kaldirir - once onay istiyor.
 async function confirmUnfinishDay(di){
-  const prog = activeProgram()[di];
+  const prog = effectiveDay(di);
   const uid = activeProfile()?.id;
   if(!prog || !uid) return;
   // Buton zaten isDayDoneThisWeek(day.name, di) kriterine gore gosteriliyor -
