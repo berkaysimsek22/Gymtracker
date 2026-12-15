@@ -4123,6 +4123,17 @@ function renderDayOverrideModal(){
 // için aralık dışındaki günlere hiç dokunulmaz) - kullanıcı isteği ("rest
 // dayleride ona göre düzenle") aralıktaki dinlenme günlerinin de otomatik
 // kayıp yeni içeriklerini override olarak almasıyla karşılanıyor.
+// Array.splice'in ürettiği TAM {from,to} eşlemesi - migrateWorkoutSetsForDayPermutation'a
+// verilmek üzere. srcDi<destDi ise srcDi+1..destDi birer GERİYE kayar
+// (destDi->srcDi hariç, o da kendi başına srcDi->destDi taşınır); srcDi>destDi
+// ise destDi..srcDi-1 birer İLERİ kayar. splice'in kendisiyle AYNI mantık,
+// sadece hangi egzersizin değil hangi İNDEKSİN nereye gittiğini kaydeder.
+function _spliceMovePermutation(srcDi, destDi){
+  const perm = [{from:srcDi, to:destDi}];
+  if(srcDi<destDi){ for(let k=srcDi+1;k<=destDi;k++) perm.push({from:k, to:k-1}); }
+  else { for(let k=destDi;k<=srcDi-1;k++) perm.push({from:k, to:k+1}); }
+  return perm;
+}
 async function moveDayDataTo(srcDi, destDi, movedDayData){
   if(destDi===srcDi || destDi<0 || destDi>6) return true;
   const uid = activeProfile()?.id;
@@ -4137,6 +4148,11 @@ async function moveDayDataTo(srcDi, destDi, movedDayData){
     const ok = await saveDayOverride(localDateStr(dateForDayIndex(i)), week[i]);
     if(!ok) return false;
   }
+  // workout_sets/setCache (bkz. changeDay'deki AYNI açıklama) içeriğin
+  // kendisiyle BİRLİKTE taşınır - yoksa taşınan günün işaretli/tamamlanmış
+  // setleri yeni konumunda "hiç yapılmamış" görünür.
+  const usingAlt = !!(altPrograms[uid] && isAltWeek());
+  await migrateWorkoutSetsForDayPermutation(uid, _spliceMovePermutation(srcDi,destDi), usingAlt?7:0);
   return true;
 }
 async function saveDayOverrideFromModal(){
@@ -4724,6 +4740,56 @@ async function removeSetFromEx(uid, di, ei){
 }
 
 
+// workout_sets (Supabase'de KALICI satırlar) ve setCache (bellekte, o an
+// ekranda görünen ANLIK/optimistic kopya) SADECE day_index+exercise_index
+// ile tutulur - HANGİ EGZERSİZİN o slotta oturduğuyla değil. changeDay/
+// moveDayDataTo bir günün İÇERİĞİNİ (hangi egzersizlerin orada durduğunu)
+// başka bir slota taşıyınca, o slottaki GEÇMİŞ kayıtlar (işaretli/
+// tamamlanmış setler) İÇERİKLE BİRLİKTE TAŞINMAZSA yetim kalır - yeni
+// konumunda "hiç yapılmamış" görünür (kullanıcının bildirdiği "tüm
+// hareketleri işaretliyorum ama tamamlandı görünmüyor" sorununun kök
+// sebebi tam olarak buydu). moveExercise'daki (tek günde iki hareketi elle
+// sıralama) AYNI TEMP-değer dansını (unique constraint'e aynı anda birden
+// fazla slot çakışmasın diye) N slota genelleştirir: her 'from' önce
+// benzersiz bir GEÇİCİ negatif day_index'e taşınır, SONRA hepsi gerçek
+// 'to' değerine taşınır. permutation: [{from,to}] (gerçek değişmeyenler
+// zaten çağıran tarafından filtrelenir). storageOffset: storageDayIndex'teki
+// AYNI +7 alternan-hafta kayması (changeDay/moveDayDataTo hangi diziyi
+// döndürdüyse - programs/altPrograms - ona göre 0 ya da 7).
+async function migrateWorkoutSetsForDayPermutation(userId, permutation, storageOffset){
+  const moves = (permutation||[]).filter(m=>m.from!==m.to);
+  if(!moves.length || !userId) return;
+  const offset = storageOffset||0;
+  for(const m of moves){
+    const fromStore = m.from+offset, tempStore = -1000-(m.from+offset);
+    try{ await sb.from('workout_sets').update({day_index:tempStore}).eq('user_id',userId).eq('day_index',fromStore); }
+    catch(e){ console.error('migrateWorkoutSetsForDayPermutation (1. aşama) hatası:', e); }
+  }
+  for(const m of moves){
+    const tempStore = -1000-(m.from+offset), toStore = m.to+offset;
+    try{ await sb.from('workout_sets').update({day_index:toStore}).eq('user_id',userId).eq('day_index',tempStore); }
+    catch(e){ console.error('migrateWorkoutSetsForDayPermutation (2. aşama) hatası:', e); }
+  }
+  // setCache HER ZAMAN mantıksal 0-6 index kullanır (storageOffset sadece
+  // Supabase'e yazılan/okunan day_index için geçerli, bkz. storageDayIndex
+  // yorumu) - bu yüzden burada offset'siz, doğrudan di->di taşınır. Aynı
+  // anda birden fazla slot yer değiştirdiği için ÖNCE TÜMÜNÜ oku, SONRA
+  // TÜMÜNÜ yaz (okurken aynı anda silersek bir sonraki 'from' zaten
+  // taşınmış 'to' anahtarını bulamaz).
+  const moved = [];
+  Object.keys(setCache).forEach(k=>{
+    const parts = k.split('_');
+    if(parts.length<4) return;
+    const si=parts.pop(), ei=parts.pop(), diStr=parts.pop(), uidPart=parts.join('_');
+    if(uidPart!==userId) return;
+    const di = parseInt(diStr);
+    const hit = moves.find(m=>m.from===di);
+    if(hit) moved.push({oldKey:k, newKey:`${userId}_${hit.to}_${ei}_${si}`, value:setCache[k]});
+  });
+  moved.forEach(({oldKey})=>{ delete setCache[oldKey]; });
+  moved.forEach(({newKey,value})=>{ setCache[newKey] = value; });
+}
+
 // Gün başlığındaki Pazartesi..Pazar seçicisiyle bir günü BAŞKA bir haftanın
 // gününe taşımak - ESKİDEN sadece o slotun ".day" ETİKETİ değişiyordu,
 // haftalık grid hâlâ GERÇEK takvim indeksine göre çizildiği (renderWeekGrid)
@@ -4733,7 +4799,7 @@ async function removeSetFromEx(uid, di, ei){
 // AYNI rotateScheduleToStartDay ile TÜM haftayı döndürüyor - bu günün
 // içeriği (egzersizler/tür/isim) hedef güne taşınırken aradaki/sonraki
 // günler de bir kayıp olmadan (dairesel) kayıyor.
-function changeDay(di, newDay){
+async function changeDay(di, newDay){
   const uid = activeProfile().id;
   const targetIdx = CUSTOM_SPLIT_WEEK_DAYS.indexOf(newDay);
   if(targetIdx===-1 || targetIdx===di) return;
@@ -4745,6 +4811,13 @@ function changeDay(di, newDay){
   const usingAlt = !!(altPrograms[uid] && isAltWeek());
   const rotated = rotateScheduleToStartDay(usingAlt ? altPrograms[uid] : programs[uid], di, targetIdx);
   if(usingAlt) altPrograms[uid] = rotated; else programs[uid] = rotated;
+  // rotateScheduleToStartDay 7 PRİM olduğu için (herhangi bir kaydırma
+  // miktarı) HER ZAMAN tüm haftayı TEK bir 7'li döngüde permüte eder - bu
+  // yüzden i=0..6 için (di+i)%7 -> (targetIdx+i)%7 eşlemesinin TAMAMI
+  // geçerli, sadece "di" ile "targetIdx" arasındaki tek bir çift değil.
+  const n = 7;
+  const permutation = Array.from({length:n}, (_,i)=>({from:(di+i)%n, to:(targetIdx+i)%n}));
+  await migrateWorkoutSetsForDayPermutation(uid, permutation, usingAlt?7:0);
   curDay = targetIdx;
   persistCurDay();
   saveProgram(uid);

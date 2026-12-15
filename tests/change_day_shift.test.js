@@ -32,8 +32,9 @@ function scanBalanced(s, i, open, close) {
   throw new Error('dengelenmemiş blok (open=' + open + ')');
 }
 function extractFunction(name) {
-  const marker = 'function ' + name + '(';
-  const idx = src.indexOf(marker);
+  let marker = 'async function ' + name + '(';
+  let idx = src.indexOf(marker);
+  if (idx === -1) { marker = 'function ' + name + '('; idx = src.indexOf(marker); }
   if (idx === -1) throw new Error('function not found: ' + name);
   const parenEnd = scanBalanced(src, idx + marker.length - 1, '(', ')');
   let i = parenEnd;
@@ -56,12 +57,13 @@ const parts = [
   extractConst('CUSTOM_SPLIT_WEEK_DAYS'),
   extractFunction('dc'),
   extractFunction('rotateScheduleToStartDay'),
+  extractFunction('migrateWorkoutSetsForDayPermutation'),
   extractFunction('changeDay'),
 ].join('\n');
 
 let passed = 0, failed = 0;
-function test(name, fn) {
-  try { fn(); passed++; console.log('  ok -', name); }
+async function test(name, fn) {
+  try { await fn(); passed++; console.log('  ok -', name); }
   catch (e) { failed++; console.error('  FAIL -', name, '\n    ', e.message); }
 }
 
@@ -72,14 +74,14 @@ function weekSchedule() {
   }));
 }
 
-function makeHarness({ alt } = {}) {
+function makeHarness({ alt, sbMock } = {}) {
   const saveCalls = [];
   const renderCalls = [];
   let programs = { u1: weekSchedule() };
   let altPrograms = alt ? { u1: weekSchedule() } : {};
-  let curDay = 0;
+  const setCache = {};
   const factory = new Function(
-    'activeProfile', 'programs', 'altPrograms', 'isAltWeek', 'saveProgram', 'renderAll', 'persistCurDay',
+    'activeProfile', 'programs', 'altPrograms', 'isAltWeek', 'saveProgram', 'renderAll', 'persistCurDay', 'sb', 'setCache',
     parts + `
     let curDay = 0;
     return {
@@ -94,80 +96,107 @@ function makeHarness({ alt } = {}) {
     () => !!alt,
     (uid) => saveCalls.push(uid),
     () => renderCalls.push(1),
-    () => {}
+    () => {},
+    sbMock || { from: () => ({ update: () => ({ eq: () => ({ eq: async () => ({ error: null }) }) }) }) },
+    setCache
   );
-  return { ...api, programs, altPrograms, saveCalls, renderCalls };
+  return { ...api, programs, altPrograms, saveCalls, renderCalls, setCache };
 }
 
-console.log('== changeDay: günü değiştirince TÜM hafta rotasyonla kayar ==');
+(async () => {
+  console.log('== changeDay: günü değiştirince TÜM hafta rotasyonla kayar ==');
 
-test('Salı (index1) -> Çarşamba: o günün içeriği Çarşamba\'ya taşınır, ÇİFT etiket kalmaz', () => {
-  const h = makeHarness();
-  h.changeDay(1, 'Çarşamba');
-  const prog = h.programs.u1;
-  // Eski Salı içeriği (index1) artık index2'de (Çarşamba) olmalı
-  assert.strictEqual(prog[2].name, 'Salı İçerik');
-  assert.strictEqual(prog[2].day, 'Çarşamba');
-  // Her slotun KENDİ ".day" etiketi, gerçekten o indeksin takvim gününe
-  // uymalı (renderWeekGrid hep indekse göre çizdiği için) - iki slot ASLA
-  // aynı günü göstermemeli.
-  const labels = prog.map(d => d.day);
-  assert.deepStrictEqual(labels, ['Pazartesi','Salı','Çarşamba','Perşembe','Cuma','Cumartesi','Pazar']);
-  assert.strictEqual(new Set(labels).size, 7, 'her slotun günü BENZERSİZ olmalı, çakışma kalmamalı');
-});
+  await test('Salı (index1) -> Çarşamba: o günün içeriği Çarşamba\'ya taşınır, ÇİFT etiket kalmaz', async () => {
+    const h = makeHarness();
+    await h.changeDay(1, 'Çarşamba');
+    const prog = h.programs.u1;
+    // Eski Salı içeriği (index1) artık index2'de (Çarşamba) olmalı
+    assert.strictEqual(prog[2].name, 'Salı İçerik');
+    assert.strictEqual(prog[2].day, 'Çarşamba');
+    // Her slotun KENDİ ".day" etiketi, gerçekten o indeksin takvim gününe
+    // uymalı (renderWeekGrid hep indekse göre çizdiği için) - iki slot ASLA
+    // aynı günü göstermemeli.
+    const labels = prog.map(d => d.day);
+    assert.deepStrictEqual(labels, ['Pazartesi','Salı','Çarşamba','Perşembe','Cuma','Cumartesi','Pazar']);
+    assert.strictEqual(new Set(labels).size, 7, 'her slotun günü BENZERSİZ olmalı, çakışma kalmamalı');
+  });
 
-test('Aradaki/sonraki günler de dairesel olarak kayar, hiçbir gün kaybolmaz', () => {
-  const h = makeHarness();
-  const before = h.programs.u1.map(d => d.name);
-  h.changeDay(1, 'Çarşamba');
-  const after = h.programs.u1.map(d => d.name);
-  // Eski Çarşamba (index2) artık Perşembe'de (index3), eski Perşembe Cuma'da...
-  assert.strictEqual(after[3], before[2]);
-  assert.strictEqual(after[4], before[3]);
-  assert.strictEqual(after[5], before[4]);
-  assert.strictEqual(after[6], before[5]);
-  // ...ve dairesel sarma ile eski Pazartesi (index0) Salı'ya (index1) gelir
-  assert.strictEqual(after[1], before[0]);
-  assert.strictEqual(after[0], before[6] === undefined ? after[0] : after[0]); // index0 (Pazartesi) başlangıç noktası, değişmez
-  // Hiçbir içerik kaybolmamalı: isim seti aynı kalmalı (sadece sırası değişti)
-  assert.deepStrictEqual(new Set(after), new Set(before));
-});
+  await test('Aradaki/sonraki günler de dairesel olarak kayar, hiçbir gün kaybolmaz', async () => {
+    const h = makeHarness();
+    const before = h.programs.u1.map(d => d.name);
+    await h.changeDay(1, 'Çarşamba');
+    const after = h.programs.u1.map(d => d.name);
+    // Eski Çarşamba (index2) artık Perşembe'de (index3), eski Perşembe Cuma'da...
+    assert.strictEqual(after[3], before[2]);
+    assert.strictEqual(after[4], before[3]);
+    assert.strictEqual(after[5], before[4]);
+    assert.strictEqual(after[6], before[5]);
+    // ...ve dairesel sarma ile eski Pazartesi (index0) Salı'ya (index1) gelir
+    assert.strictEqual(after[1], before[0]);
+    assert.strictEqual(after[0], before[6] === undefined ? after[0] : after[0]); // index0 (Pazartesi) başlangıç noktası, değişmez
+    // Hiçbir içerik kaybolmamalı: isim seti aynı kalmalı (sadece sırası değişti)
+    assert.deepStrictEqual(new Set(after), new Set(before));
+  });
 
-test('curDay, taşınan günü takip edecek şekilde güncellenir ve kaydedilir', () => {
-  const h = makeHarness();
-  h.changeDay(1, 'Çarşamba');
-  assert.strictEqual(h.getCurDay(), 2);
-  assert.deepStrictEqual(h.saveCalls, ['u1']);
-  assert.strictEqual(h.renderCalls.length, 1);
-});
+  await test('curDay, taşınan günü takip edecek şekilde güncellenir ve kaydedilir', async () => {
+    const h = makeHarness();
+    await h.changeDay(1, 'Çarşamba');
+    assert.strictEqual(h.getCurDay(), 2);
+    assert.deepStrictEqual(h.saveCalls, ['u1']);
+    assert.strictEqual(h.renderCalls.length, 1);
+  });
 
-test('aynı günü seçmek (değişiklik yok) hiçbir şey yapmaz - gereksiz rotasyon/kayıt olmaz', () => {
-  const h = makeHarness();
-  const before = JSON.stringify(h.programs.u1);
-  h.changeDay(1, 'Salı');
-  assert.strictEqual(JSON.stringify(h.programs.u1), before);
-  assert.deepStrictEqual(h.saveCalls, []);
-  assert.strictEqual(h.renderCalls.length, 0);
-});
+  await test('aynı günü seçmek (değişiklik yok) hiçbir şey yapmaz - gereksiz rotasyon/kayıt olmaz', async () => {
+    const h = makeHarness();
+    const before = JSON.stringify(h.programs.u1);
+    await h.changeDay(1, 'Salı');
+    assert.strictEqual(JSON.stringify(h.programs.u1), before);
+    assert.deepStrictEqual(h.saveCalls, []);
+    assert.strictEqual(h.renderCalls.length, 0);
+  });
 
-test('tanınmayan bir gün adı verilirse hata fırlatmaz, hiçbir şey değişmez', () => {
-  const h = makeHarness();
-  const before = JSON.stringify(h.programs.u1);
-  assert.doesNotThrow(() => h.changeDay(1, 'Uydurma Gün'));
-  assert.strictEqual(JSON.stringify(h.programs.u1), before);
-});
+  await test('tanınmayan bir gün adı verilirse hata fırlatmaz, hiçbir şey değişmez', async () => {
+    const h = makeHarness();
+    const before = JSON.stringify(h.programs.u1);
+    await assert.doesNotReject(() => h.changeDay(1, 'Uydurma Gün'));
+    assert.strictEqual(JSON.stringify(h.programs.u1), before);
+  });
 
-console.log('== changeDay: alternan (A/B) programda DOĞRU haftaya yazar ==');
+  console.log('== changeDay: alternan (A/B) programda DOĞRU haftaya yazar ==');
 
-test('alternan B haftasındayken değişiklik altPrograms\'a yazılır, programs (A) DOKUNULMAZ', () => {
-  const h = makeHarness({ alt: true });
-  const programsBefore = JSON.stringify(h.programs.u1);
-  h.changeDay(1, 'Çarşamba');
-  assert.strictEqual(JSON.stringify(h.programs.u1), programsBefore, 'A haftası (programs) değişmemeli');
-  const altProg = h.altPrograms.u1;
-  assert.strictEqual(altProg[2].name, 'Salı İçerik');
-  assert.strictEqual(altProg[2].day, 'Çarşamba');
-});
+  await test('alternan B haftasındayken değişiklik altPrograms\'a yazılır, programs (A) DOKUNULMAZ', async () => {
+    const h = makeHarness({ alt: true });
+    const programsBefore = JSON.stringify(h.programs.u1);
+    await h.changeDay(1, 'Çarşamba');
+    assert.strictEqual(JSON.stringify(h.programs.u1), programsBefore, 'A haftası (programs) değişmemeli');
+    const altProg = h.altPrograms.u1;
+    assert.strictEqual(altProg[2].name, 'Salı İçerik');
+    assert.strictEqual(altProg[2].day, 'Çarşamba');
+  });
 
-console.log(`\n${passed} geçti, ${failed} başarısız.`);
-if (failed > 0) process.exit(1);
+  console.log('== changeDay: workout_sets/setCache günün İÇERİĞİYLE BİRLİKTE taşınır ==');
+
+  await test('işaretli bir set (setCache), hareket içeriğiyle AYNI hedef güne taşınır', async () => {
+    const h = makeHarness();
+    h.setCache['u1_1_0_0'] = { done: true, weight: 40 };
+    await h.changeDay(1, 'Çarşamba');
+    assert.strictEqual(h.setCache['u1_1_0_0'], undefined, 'eski (di=1) anahtar silinmeli');
+    assert.deepStrictEqual(h.setCache['u1_2_0_0'], { done: true, weight: 40 }, 'yeni (di=2) anahtarda aynı veri olmalı');
+  });
+
+  await test('workout_sets (Supabase) için her etkilenen gün TEMP değer üzerinden iki aşamada taşınır', async () => {
+    const calls = [];
+    const sbMock = { from: (t) => ({ update: (fields) => ({ eq: (k1,v1) => ({ eq: async (k2,v2) => { calls.push({ fields, where: { [k1]: v1, [k2]: v2 } }); return { error: null }; } }) }) }) };
+    const h = makeHarness({ sbMock });
+    await h.changeDay(1, 'Çarşamba');
+    // 7 gün taşındı (tam dairesel), her biri 2 aşama (geçici + gerçek) = 14 çağrı.
+    assert.strictEqual(calls.length, 14);
+    const phase1 = calls.filter(c => c.fields.day_index < 0);
+    const phase2 = calls.filter(c => c.fields.day_index >= 0);
+    assert.strictEqual(phase1.length, 7);
+    assert.strictEqual(phase2.length, 7);
+  });
+
+  console.log(`\n${passed} geçti, ${failed} başarısız.`);
+  if (failed > 0) process.exit(1);
+})();

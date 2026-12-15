@@ -58,6 +58,8 @@ const parts = [
   extractFunction('localDateStr'),
   extractFunction('dateForDayIndex'),
   extractFunction('rotateScheduleToStartDay'),
+  extractFunction('migrateWorkoutSetsForDayPermutation'),
+  extractFunction('_spliceMovePermutation'),
   extractFunction('moveDayDataTo'),
   'let _dayOverrideEdit = null;',
   extractFunction('openDayOverrideModal'),
@@ -110,7 +112,7 @@ function makeHarness({ overrideForDi } = {}) {
   if (overrideForDi !== undefined) overrideStore[overrideForDi] = { day_data: prog[overrideForDi] };
   const doc = makeFakeDoc();
   const factory = new Function(
-    'document', 'activeProfile', 'activeProgram', 'getDayOverride', 'saveDayOverride', 'renderDayContent', 'renderWeekGrid', 'renderAll', 'closeDayMenu', 'alert',
+    'document', 'activeProfile', 'activeProgram', 'getDayOverride', 'saveDayOverride', 'renderDayContent', 'renderWeekGrid', 'renderAll', 'closeDayMenu', 'alert', 'altPrograms', 'isAltWeek', 'sb', 'setCache',
     parts + `
     return {
       openDayOverrideModal, saveDayOverrideFromModal, updateDayOverrideEx, setDayOverrideMoveTarget,
@@ -123,7 +125,10 @@ function makeHarness({ overrideForDi } = {}) {
     () => prog,
     (di) => overrideStore[di] || null,
     async (dateStr, dayData) => { saveOverrideCalls.push({ dateStr, dayData }); overrideStore[dateStr] = { day_data: dayData }; return true; },
-    () => {}, () => {}, async () => {}, () => {}, () => {}
+    () => {}, () => {}, async () => {}, () => {}, () => {},
+    {}, () => false,
+    { from: () => ({ update: () => ({ eq: () => ({ eq: async () => ({ error: null }) }) }) }) },
+    {}
   );
   return { ...api, prog, saveOverrideCalls, overrideStore };
 }

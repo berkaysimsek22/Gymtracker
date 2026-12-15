@@ -58,6 +58,8 @@ const parts = [
   extractConst('CUSTOM_SPLIT_WEEK_DAYS'),
   extractFunction('dc'),
   extractFunction('localDateStr'),
+  extractFunction('migrateWorkoutSetsForDayPermutation'),
+  extractFunction('_spliceMovePermutation'),
   extractFunction('moveDayDataTo'),
 ].join('\n');
 
@@ -86,12 +88,14 @@ function weekProg() {
   }));
 }
 
-function makeHarness({ overrides } = {}) {
+function makeHarness({ overrides, alt, sbMock } = {}) {
   const saveCalls = [];
   const prog = weekProg();
+  const altPrograms = alt ? { u1: weekProg() } : {};
+  const setCache = {};
   const overrideStore = { ...(overrides || {}) };
   const factory = new Function(
-    'activeProfile', 'activeProgram', 'getDayOverride', 'saveDayOverride', 'dateForDayIndex',
+    'activeProfile', 'activeProgram', 'getDayOverride', 'saveDayOverride', 'dateForDayIndex', 'altPrograms', 'isAltWeek', 'sb', 'setCache',
     parts + '\nreturn moveDayDataTo;'
   );
   const moveDayDataTo = factory(
@@ -99,9 +103,13 @@ function makeHarness({ overrides } = {}) {
     () => prog,
     (i) => overrideStore[FAKE_DATES[i]] ? { day_data: overrideStore[FAKE_DATES[i]] } : null,
     async (dateStr, dayData) => { overrideStore[dateStr] = dayData; saveCalls.push(dateStr); return true; },
-    fakeDateForDayIndex
+    fakeDateForDayIndex,
+    altPrograms,
+    () => !!alt,
+    sbMock || { from: () => ({ update: () => ({ eq: () => ({ eq: async () => ({ error: null }) }) }) }) },
+    setCache
   );
-  return { moveDayDataTo, prog, overrideStore, saveCalls };
+  return { moveDayDataTo, prog, altPrograms, overrideStore, saveCalls, setCache };
 }
 
 console.log('== moveDayDataTo: SADECE kaynak..hedef aralığı kayar, dışarısına dokunulmaz ==');
@@ -169,6 +177,16 @@ console.log('== moveDayDataTo: SADECE kaynak..hedef aralığı kayar, dışarıs
     const ok = await h.moveDayDataTo(2, 2, { type: 'full', name: 'X', day: 'Çarşamba', exercises: [] });
     assert.strictEqual(ok, true);
     assert.deepStrictEqual(h.saveCalls, []);
+  });
+
+  console.log('== moveDayDataTo: workout_sets/setCache İÇERİKLE BİRLİKTE taşınır ==');
+
+  await atest('işaretli bir set (setCache), taşınan günle AYNI yeni konuma gider, eskisi yetim kalmaz', async () => {
+    const h = makeHarness();
+    h.setCache['u1_1_0_0'] = { done: true, weight: 40 }; // Salı (index1), eski egzersiz
+    await h.moveDayDataTo(1, 3, { type: 'full', name: 'Taşınan', day: 'Salı', exercises: [{ name: 'Moved Ex', sets: 4 }] });
+    assert.strictEqual(h.setCache['u1_1_0_0'], undefined, 'eski (di=1) anahtar silinmeli');
+    assert.deepStrictEqual(h.setCache['u1_3_0_0'], { done: true, weight: 40 }, 'taşınan içerikle birlikte yeni (di=3) konuma gitmeli');
   });
 
   console.log(`\n${passed} geçti, ${failed} başarısız.`);
