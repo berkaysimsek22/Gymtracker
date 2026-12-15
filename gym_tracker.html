@@ -5987,6 +5987,53 @@ async function renderFavoritePr(uid){
     : '<div class="empty-state">Henüz yeterli veri yok.</div>';
 }
 
+// "Kişisel Rekorlar" (renderStats) hesaplaması - saf/test edilebilir bir
+// fonksiyon olarak ayrıldı. set_history'den DEĞİL, doğrudan o SLOTUN
+// (workout_sets satırı + setCache) güncel ağırlığından hesaplanır.
+// activeProgram()[di] yerine effectiveDay(di) kullanılır - yoksa bugüne özel
+// (override) bir günde o günün slotlarına yazılan ağırlık/tarih, o slotu
+// BASE programda işgal eden FARKLI bir egzersizin adı altında gösterilirdi
+// (ör. override'da "Hip Thrust"a girilen ağırlık, aynı slotu BASE'de tutan
+// "Incline Dumbbell Press" rekoru gibi görünürdü - kullanıcının hiç yapmadığı
+// bir hareket için gerçek dışı bir rekor). Dönen her kayıt, kullanıcı yanlış/
+// hatalı bir ağırlık görürse clearPersonalRecordEntry'nin hedefleyebilmesi
+// için kendi slot anahtarını (k) da taşır.
+function computePersonalRecords(uid){
+  const prs={};
+  for(let di=0; di<7; di++){
+    const day = effectiveDay(di);
+    if(!day || !day.exercises) continue;
+    day.exercises.forEach((ex,ei)=>{
+      for(let s=0;s<ex.sets;s++){
+        const k = `${uid}_${di}_${ei}_${s}`;
+        const d=setCache[k]||{};
+        if(d.weight&&parseFloat(d.weight)>0&&(!prs[ex.name]||parseFloat(d.weight)>parseFloat(prs[ex.name].w))){
+          prs[ex.name]={w:d.weight, d:d.done_at?new Date(d.done_at).toLocaleDateString('tr-TR'):'—', k};
+        }
+      }
+    });
+  }
+  return prs;
+}
+// removeSetFromEx'teki AYNI (db_id varsa onunla, yoksa kompozit anahtarla)
+// silme deseni kullanılır; k, prs[name].k olarak computePersonalRecords'tan
+// gelen "${uid}_${di}_${ei}_${si}" anahtarıdır.
+async function clearPersonalRecordEntry(k, name){
+  if(!confirm(`"${name}" için bu rekor kaydı silinsin mi?\n\nBu setin ağırlığı/tamamlanma durumu sıfırlanır (geri alınamaz).`)) return;
+  const uid = activeProfile()?.id;
+  if(!uid) return;
+  const dbId = setCache[k]?.db_id;
+  if(dbId){
+    await sb.from('workout_sets').delete().eq('id', dbId);
+  } else {
+    const parts = k.split('_');
+    const si = parts.pop(), ei = parts.pop(), di = parts.pop();
+    await sb.from('workout_sets').delete().eq('user_id', uid).eq('day_index', storageDayIndex(uid, parseInt(di))).eq('exercise_index', parseInt(ei)).eq('set_index', parseInt(si));
+  }
+  delete setCache[k];
+  await renderStats();
+}
+
 async function renderStats(){
   const p=activeProfile();
   if(!p) return;
@@ -6012,12 +6059,9 @@ async function renderStats(){
   await renderMuscleTrendChart(uid);
   await renderNutChart(p);
   // PRs from set cache
-  const prs={};
-  activeProgram().forEach((day,di)=>day.exercises.forEach((ex,ei)=>{
-    for(let s=0;s<ex.sets;s++){const d=setCache[`${p?.id}_${di}_${ei}_${s}`]||{};if(d.weight&&parseFloat(d.weight)>0&&(!prs[ex.name]||parseFloat(d.weight)>parseFloat(prs[ex.name].w)))prs[ex.name]={w:d.weight,d:d.done_at?new Date(d.done_at).toLocaleDateString('tr-TR'):'—'};}
-  }));
+  const prs=computePersonalRecords(p?.id);
   const keys=Object.keys(prs);
-  document.getElementById('prList').innerHTML=keys.length?keys.map(n=>`<div class="pr-item"><div class="pr-ex">${n}</div><div class="pr-v">${prs[n].w} kg</div><div class="pr-d">${prs[n].d}</div></div>`).join(''):'<div class="empty-state">Henüz ağırlık girilmedi.</div>';
+  document.getElementById('prList').innerHTML=keys.length?keys.map(n=>`<div class="pr-item"><div class="pr-ex">${n}</div><div class="pr-v">${prs[n].w} kg</div><div class="pr-d">${prs[n].d}</div><button onclick="clearPersonalRecordEntry('${prs[n].k}','${n.replace(/'/g,"\\'")}')" title="Yanlış/hatalı bir ağırlıksa bu rekoru sil" style="background:none;border:none;color:var(--text-muted);font-size:13px;cursor:pointer;margin-left:8px;flex-shrink:0">🗑</button></div>`).join(''):'<div class="empty-state">Henüz ağırlık girilmedi.</div>';
   await renderFavoritePr(uid);
   await renderSuppStreakCard(uid);
   // Egzersiz bazli ortalama RIR - ayni setCache uzerinden (bkz. yukaridaki
