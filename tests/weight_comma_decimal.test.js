@@ -129,14 +129,15 @@ function markupHasWeightInputAsText() {
     };
     const fakeDoc = { getElementById: (id) => elements[id] || null };
     const factory = new Function(
-      'setCache', 'document', 'activeProgram', 'startRest', 'logSetHistory',
+      'setCache', 'document', 'activeProgram', 'effectiveDay', 'startRest', 'logSetHistory',
       'loadWorkoutTimer', 'startWorkoutTimer', 'openRIRPopup', 'closeRIRPopup',
       'renderDayTabs', 'saveSetImmediate', 'autoFinishIfAllSetsDone', 'lastSetSaveError',
       extractFunction('parseWeightStr') + '\n' + extractFunction('toggleSet') + '\nreturn toggleSet;'
     );
+    const day = { exercises: [{ name: 'Bench Press', sets: 1 }] };
     const toggleSet = factory(
       setCache, fakeDoc,
-      () => ([{ exercises: [{ name: 'Bench Press', sets: 1 }] }]),
+      () => ([day]), () => day,
       () => {}, () => {}, () => true, () => {}, () => {}, () => {}, () => {},
       async (uid, di, ei, si, fields) => { savedFieldsCalls.push(fields); return true; },
       async () => {}, null
