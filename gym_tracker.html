@@ -4322,7 +4322,18 @@ function buildExCard(ex, di, ei, prevSets, isOverride) {
     // (tum setler icin ayni "reps" araligi) korunuyor.
     const def = ex.setsDef && ex.setsDef[s];
     const isWarmup = !!(def && def.type==='warmup');
-    const repTarget = def ? def.reps : (ex.reps.split(/[-,]/)[0]||'rep');
+    // "10,8,5" gibi VİRGÜLLE ayrılmış bir liste HER SET için FARKLI bir
+    // hedefi temsil eder (piramit/düşen tekrar şeması) - s. setin hedefi
+    // parts[s] olmalı. "8-12" gibi TİRE'li bir ARALIK ise bütün setler için
+    // AYNI hedeftir, ilk sınır yeterli. Eskiden /[-,]/ ile ikisi de aynı
+    // kabul edilip HER ZAMAN sadece İLK değer alınıyordu - bu da virgüllü
+    // şemalarda 2. ve 3. setin placeholder'ının da yanlışlıkla 1. setin
+    // hedefini (ör. "10,8,5" için hep "10") göstermesine yol açıyordu.
+    const repTarget = def ? def.reps : (() => {
+      const commaParts = ex.reps.split(',');
+      if(commaParts.length>1) return (commaParts[s]||commaParts[commaParts.length-1]).trim();
+      return ex.reps.split('-')[0]||'rep';
+    })();
     const hintHtml = isWarmup
       ? `<div class="warmup-hint">🔥 Isınma seti — hedef ağırlığının ~%40-50'si ile ısın</div>`
       : (def && def.effort && def.effort!=='warmup' ? `<div class="effort-hint">Hedef efor: %${def.effort}</div>` : '');
