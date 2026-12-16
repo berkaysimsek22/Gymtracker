@@ -184,7 +184,7 @@ button:active{transform:scale(.97)}
 .logout-btn{font-size:10px;color:var(--danger);background:none;border:1px solid var(--border);border-radius:20px;cursor:pointer;padding:5px 12px}
 
 /* ADMIN BANNER - sadece admin gorur, kompakt */
-.admin-banner{margin:8px 16px 0;background:var(--acc-dim);border:1px solid var(--acc-border);border-radius:var(--r-sm);padding:6px 10px;display:flex;align-items:center;gap:8px;max-width:100%}
+.admin-banner{margin:8px 16px 0;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-sm);padding:6px 10px;display:flex;align-items:center;gap:8px;max-width:100%}
 .admin-user-search{width:100%;background:var(--surface2);border:1px solid var(--border-strong);border-radius:16px;padding:5px 12px;color:var(--text);font-size:11px}
 .admin-user-search::placeholder{color:var(--text-muted)}
 .admin-user-search:focus{border-color:var(--acc)}
@@ -7864,13 +7864,20 @@ function renderWoWeekTable(){
   if(!el) return;
   const schedule = _woSchedule;
   if(!schedule || !schedule.length){ el.innerHTML = `<button class="btn btn-outline btn-sm" onclick="renderWoSplit(document.getElementById('woContent'))">← Split Listesi</button><div class="empty-state">Program yok.</div>`; return; }
-  // "Şu Anki Programım" görünümünde (canlı/aktif program, henüz
-  // UYGULANMAMIŞ bir split önizlemesi değil) gün etiketine dokununca o
-  // günü başka bir güne taşıyabilsin diye (changeDay ile AYNI mekanizma,
-  // bkz. gün başlığındaki Pazartesi..Pazar seçicisi) - split önizlemelerinde
-  // henüz gerçek takvim tarihleriyle bir bağı olmadığı için bu kontrol
-  // sadece canlı programda anlamlı.
-  const canEditDays = !_woSplitMeta && canEdit();
+  // "Şu Anki Programım" görünümünde (canlı/aktif program) gün etiketine
+  // dokununca o günü başka bir güne taşıyabilsin diye (changeDay ile AYNI
+  // mekanizma, bkz. gün başlığındaki Pazartesi..Pazar seçicisi).
+  // Kullanıcının KENDİ KAYDETTİĞİ split taslağında da (_woSplitMeta.savedSplitId
+  // varsa) aynı şekilde gün düzeltebilmesi gerekiyor - "Splitin taslağı
+  // yanlış, günleri değiştirmem lazım" şikayeti tam olarak buydu: taslak
+  // henüz UYGULANMADIĞI için canlı programa dokunmadan, sadece kaydedilmiş
+  // schedule dizisi üzerinde çalışan AYRI bir yol (changeDayInSavedSplit)
+  // kullanılıyor. Diğer önizlemeler (POPULAR_SPLITS şablonları, henüz
+  // kaydedilmemiş özel split taslağı) hâlâ salt-okunur - oralarda gerçek
+  // takvim/kullanıcı verisiyle bir bağ yok ya da zaten kendi düzenleme akışı
+  // (Kas Grubu Bazlı Oluştur vb.) var.
+  const isSavedSplitDraft = !!_woSplitMeta?.savedSplitId;
+  const canEditDays = canEdit() && (!_woSplitMeta || isSavedSplitDraft);
   const rows = schedule.map((day,i)=>{
     const {isRest, typeLabel, count} = _woDayMeta(day);
     const dayCell = canEditDays
@@ -7915,11 +7922,15 @@ function renderWoWeekTable(){
 // bu ekran (Workouts > Split, renderDayContent/renderWeekGrid DEĞİL) yeniden çizilir.
 function showWoRowDayPicker(i){
   document.getElementById('woRowDayPickerModal')?.remove();
+  // Kayıtlı split TASLAĞINDA (henüz uygulanmamış) mı yoksa canlı programda mı
+  // olduğumuza göre modaldaki her seçenek FARKLI bir fonksiyonu çağırmalı -
+  // taslakta changeDay (canlı programa/workout_sets'e dokunur) kullanılamaz.
+  const isDraft = !!_woSplitMeta?.savedSplitId;
   const modal = document.createElement('div');
   modal.id = 'woRowDayPickerModal';
   modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;z-index:900;padding:16px';
   modal.onclick = (e)=>{ if(e.target===modal) modal.remove(); };
-  const opts = CUSTOM_SPLIT_WEEK_DAYS.map((d,idx)=>`<button class="btn ${idx===i?'btn-acc':'btn-outline'} btn-sm" style="width:100%;margin-bottom:6px;text-align:left" onclick="changeDayFromWoWeekTable(${i},'${d}')">${d}${idx===i?' (şu an burada)':''}</button>`).join('');
+  const opts = CUSTOM_SPLIT_WEEK_DAYS.map((d,idx)=>`<button class="btn ${idx===i?'btn-acc':'btn-outline'} btn-sm" style="width:100%;margin-bottom:6px;text-align:left" onclick="${isDraft?`changeDayFromSavedSplitTable(${i},'${d}')`:`changeDayFromWoWeekTable(${i},'${d}')`}">${d}${idx===i?' (şu an burada)':''}</button>`).join('');
   modal.innerHTML = `<div style="background:#141414;border:1px solid rgba(232,93,4,.25);border-radius:16px;padding:20px;max-width:320px;width:100%;max-height:80vh;overflow-y:auto">
     <h3 style="font-size:15px;font-weight:700;margin-bottom:6px">Bu gün hangi güne taşınsın?</h3>
     <p style="font-size:11px;color:var(--muted);margin-bottom:12px;line-height:1.5">Farklı bir gün seçersen aradaki günler (dinlenme günleri dahil) otomatik kayar.</p>
@@ -7932,6 +7943,32 @@ function changeDayFromWoWeekTable(i, newDay){
   document.getElementById('woRowDayPickerModal')?.remove();
   changeDay(i, newDay);
   _woSchedule = activeProgram();
+  renderWoWeekTable();
+}
+function changeDayFromSavedSplitTable(i, newDay){
+  document.getElementById('woRowDayPickerModal')?.remove();
+  changeDayInSavedSplit(i, newDay);
+}
+// Kaydedilmiş split TASLAĞINDA (henüz "🚀 Uygula"nmamış) gün değiştirme -
+// changeDay'den FARKLI olarak canlı programa (programs[uid]/activeProgram()),
+// workout_sets göçüne veya saveProgram'a HİÇ dokunmaz; sadece _woSchedule
+// (ve onun kalıcı kaydı - savedSplits + Supabase saved_splits.schedule)
+// üzerinde saf bir rotasyon yapar. "Splitin taslağı yanlış, günleri
+// değiştirmem lazım" isteği için eklendi - showWoRowDayPicker eskiden
+// SADECE canlı program görünümünde (!_woSplitMeta) çalışıyordu, kaydedilmiş
+// bir split önizlerken gün hücreleri hiç tıklanamıyordu.
+async function changeDayInSavedSplit(i, newDay){
+  const targetIdx = CUSTOM_SPLIT_WEEK_DAYS.indexOf(newDay);
+  const id = _woSplitMeta?.savedSplitId;
+  if(targetIdx===-1 || targetIdx===i || !id) return;
+  _woSchedule = rotateScheduleToStartDay(_woSchedule, i, targetIdx);
+  const entry = savedSplits.find(s=>s.id===id);
+  if(entry){
+    entry.schedule = dc(_woSchedule);
+    saveSavedSplitsLocal(savedSplits);
+    try{ const {error} = await sb.from('saved_splits').update({schedule:entry.schedule}).eq('id', id); if(error) throw error; }
+    catch(e){ console.error('saved_splits güncellenemedi:', e); }
+  }
   renderWoWeekTable();
 }
 
