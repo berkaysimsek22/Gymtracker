@@ -2367,7 +2367,10 @@ async function renderDashCalCard(){
   const targetProteinLine = targetLineHtml(proteinTarget>0 ? proteinTarget+'g' : '');
   const targetCarbLine = targetLineHtml(targets.carb>0 ? targets.carb+'g' : '');
   const targetFatLine = targetLineHtml(targets.fat>0 ? targets.fat+'g' : '');
-  const activities = await loadTodayActivityLogs(uid);
+  // deleteActivityLog, otomatik antrenman satırını silerken geri gelmesin
+  // diye 0 kcal/0 dk'lık bir "workout_auto_edited" satır bırakır (bkz.
+  // orada) - bu hayalet satır listede GÖRÜNMESİN diye burada eleniyor.
+  const activities = (await loadTodayActivityLogs(uid)).filter(a=>!(a.activity_type==='workout_auto_edited' && !a.kcal_burned && !a.duration_min));
   const actList = activities.length ? '<div style="margin-top:12px">' + activities.map(a=>{
     const isAuto = a.activity_type==='workout_auto'||a.activity_type==='workout_auto_edited';
     const label = ACTIVITY_LABELS[a.activity_type] || a.activity_type;
@@ -2475,8 +2478,20 @@ function showSuccessToast(msg){
 
 async function deleteActivityLog(id){
   if(!confirm('Bu aktivite silinsin mi?')) return;
+  const {data: row} = await sb.from('activity_logs').select('*').eq('id', id).single();
   const {error} = await sb.from('activity_logs').delete().eq('id', id);
   if(error){ alert('Silinemedi: '+error.message); return; }
+  // Otomatik antrenman kaydı (workout_auto/workout_auto_edited) sadece
+  // DB'den silinmesi yetmiyor - renderDashCalCard her zaman
+  // syncAutoWorkoutKcal'ı çağırır, o da BUGÜN hâlâ işaretli (done=true)
+  // setler varsa bu satırı SESSİZCE GERİ EKLER ("sildim ama orda kalıyor"
+  // şikayetinin kök sebebi buydu). Elle sıfırlanmış (workout_auto_edited,
+  // 0 kcal/0 dk) bir satır bırakarak sync'in "elle düzenlendiyse üstüne
+  // yazma" kuralına takılıyoruz - setleri işaretsiz bırakmadan BU GÜN için
+  // kalıcı olarak gizlenmiş oluyor.
+  if(row && (row.activity_type==='workout_auto'||row.activity_type==='workout_auto_edited')){
+    await sb.from('activity_logs').insert({user_id:row.user_id, date:row.date, activity_type:'workout_auto_edited', duration_min:0, kcal_burned:0});
+  }
   renderDashCalCard();
 }
 
