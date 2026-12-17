@@ -843,7 +843,14 @@ button:active{transform:scale(.97)}
 </div>
 
 <!-- PT RAPOR PANELİ -->
-<div id="ptReportModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:9999;overflow-y:auto;padding:20px 16px 40px">
+<!-- #extraWorkoutModal'daki ile AYNI sebep (bkz. oradaki CSS yorumu, satır ~176):
+     #mainApp'in DIŞINDA olduğu için onun safe-area-inset-top padding'ini miras
+     almıyor - başlık/✕ düğmesi telefonun durum çubuğunun (saat/pil) ALTINDA
+     kalıp tıklanamaz hale geliyordu ("Bu ekrandan çıkamıyorum" şikayeti tam
+     olarak buydu). Burada JS hiçbir zaman style.padding'i yeniden yazmıyor
+     (sadece style.display'i), bu yüzden extraWorkoutModal'daki gibi !important
+     gerekmiyor - doğrudan inline padding'e ekliyoruz. -->
+<div id="ptReportModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:9999;overflow-y:auto;padding:max(20px, calc(env(safe-area-inset-top) + 14px)) 16px 40px">
   <div style="max-width:480px;margin:0 auto">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">
       <h2 style="font-family:'Inter',sans-serif;font-weight:700;font-size:26px;letter-spacing:.5px;color:var(--acc)">HAFTALIK RAPOR</h2>
