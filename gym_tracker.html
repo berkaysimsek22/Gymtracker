@@ -440,6 +440,11 @@ button:active{transform:scale(.97)}
 .finish-day-btn{padding:10px 18px;min-height:48px;border-radius:20px;background:var(--acc-dim);border:1px solid var(--acc-border);color:var(--acc);font-size:12px;font-weight:700;cursor:pointer;transition:all .2s}
 .finish-day-btn:hover{background:var(--acc);color:#080808}
 
+/* COACH */
+.coach-card{margin:10px 16px 0;background:var(--surface);border:1px solid var(--border);border-left:3px solid var(--acc);border-radius:12px;padding:12px 14px}
+.coach-card-title{font-size:12px;font-weight:700;color:var(--text)}
+.coach-card-body{font-size:11px;color:var(--muted);margin-top:3px;line-height:1.4}
+
 /* NUTRITION */
 .nut-header{padding:18px 16px 0;display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:8px}
 .nut-header h2{font-family:'Inter',sans-serif;font-weight:700;font-size:28px;letter-spacing:.5px}
@@ -757,6 +762,7 @@ button:active{transform:scale(.97)}
       </div>
     </div>
     <div id="nutSummaryPill" style="display:none;margin:8px 16px 0;background:var(--surface2);border:1px solid var(--border);border-radius:20px;padding:5px 14px;font-size:11px;color:var(--text-muted);width:fit-content"></div>
+    <div id="coachCardNutrition"></div>
     <div class="macro-circle-row" id="macroRow"></div>
     <div class="cal-total" id="calTotal"></div>
     <div class="nut-targets">
@@ -6490,6 +6496,48 @@ async function toggleSuppTaken(suppId, dateStr, currentlyTaken){
   renderSuppTrackCard(uid);
 }
 
+// ── COACH — birleşik koç kartı ──
+// Ekranlara zaten dağılmış mevcut sinyalleri (kalan kalori/protein, check-in
+// durumu, bugünün antrenman durumu) TEK satırlık bir "şu an ne yapmalıyım"
+// kartında yorumlayan ince bir sunum katmanı - yeni bir coachState/
+// coach_actions veri modeli EKLEMİYOR, var olan fonksiyonları (loadNutrition
+// gibi) sarıyor. Karar mantığı saf fonksiyonlarda (coachGetNutritionLine) -
+// DOM/Supabase'e dokunmuyor, bu yüzden testlerde gerçek fonksiyon dosyadan
+// çıkarılıp mock ctx ile test edilebiliyor.
+function coachGetNutritionLine(ctx){
+  const remainingKcal = ctx.remainingKcal;
+  const remainingProtein = ctx.remainingProtein;
+  if(remainingKcal<=0){
+    return {type:'over_budget', title:'Kalori hedefini aştın', body:`Bugün hedeften ${Math.abs(remainingKcal)} kcal fazla aldın.`};
+  }
+  if(remainingProtein>15){
+    return {type:'protein_focus', title:'Protein eksik', body:`Hedefe ulaşmak için ${remainingProtein}g protein, ${remainingKcal} kcal kaldı.`};
+  }
+  return {type:'on_track', title:'Yolundasın', body:`Bugün için ${remainingKcal} kcal kaldı.`};
+}
+function coachCardHtml(c){
+  return `<div class="coach-card"><div class="coach-card-title">🧭 ${c.title}</div><div class="coach-card-body">${c.body}</div></div>`;
+}
+async function renderCoachCard(screenName, data){
+  if(screenName==='nutrition'){
+    const el=document.getElementById('coachCardNutrition');
+    if(!el) return;
+    const uid=activeProfile()?.id;
+    if(!uid || curNutDate!==todayStr()){ el.innerHTML=''; return; }
+    let tk, tp, t;
+    if(data){
+      ({tk, tp, t} = data);
+    } else {
+      const nd=await loadNutrition(uid,curNutDate);
+      tk=0;tp=0;
+      nd.meals?.forEach(m=>m.foods?.forEach(f=>{tk+=parseFloat(f.kcal||0);tp+=parseFloat(f.protein||0);}));
+      t=nd.targets||{kcal:2000,protein:150};
+    }
+    const line=coachGetNutritionLine({remainingKcal:Math.round(t.kcal-tk), remainingProtein:Math.round(t.protein-tp)});
+    el.innerHTML=coachCardHtml(line);
+  }
+}
+
 async function renderNutrition(){
   const p=activeProfile();const uid=p?.id;if(!uid)return;
   computeHeaderStats(p).then(renderNutSummaryPill);
@@ -6515,6 +6563,7 @@ async function renderNutrition(){
   renderMeals(nd);
   const noteEl=document.getElementById('dailyNoteInp');if(noteEl)noteEl.value=nd.note||'';
   renderSuppTrackCard(uid);
+  renderCoachCard('nutrition', {tk, tp, t});
 }
 
 async function updateTarget(field,val){
