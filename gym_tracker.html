@@ -5334,7 +5334,14 @@ function computeFinishDayExerciseSummary(di){
 // mantik (gecmisi olmayan egzersizde ilk set otomatik rekor olur).
 async function computeSessionPRCount(uid, di, exerciseRows){
   if(!exerciseRows.length) return 0;
-  const prog=activeProgram()[di];
+  // effectiveDay (activeProgram()[di] DEGIL) - bugun override edilmisse
+  // (ör. BASE'de Rest olan bugun override ile Full'a cevrilmisse) BASE
+  // gunun 'exercises'i hic yoktu/kisa kaliyordu, "prog.exercises[ei]"
+  // undefined donup asagidaki "ex.sets" erisiminde patliyordu - bu da
+  // finishDay()'in sonundaki showWorkoutCompleteModal cagrisini (await
+  // computeSessionPRCount) SESSIZCE reddediyordu: gun "tamamlandi" olarak
+  // kaydediliyordu ama kutlama ekrani (konfeti/yildizlar) hic acilmiyordu.
+  const prog=effectiveDay(di);
   const names=[...new Set(exerciseRows.map(r=>r.name))];
   const todayStart=new Date(); todayStart.setHours(0,0,0,0);
   const {data}=await sb.from('set_history').select('exercise_name,weight,logged_at')
@@ -5361,7 +5368,7 @@ async function computeSessionPRCount(uid, di, exerciseRows){
 // Gun tamamlaninca tam ekran kutlama karti (Hevy'nin "Well Done!" ekraninden
 // esinlenildi, kendi marka renklerimizle - bkz. showConfetti).
 async function showWorkoutCompleteModal(di, durationSec, vol, logId, exRows){
-  const prog=activeProgram()[di];
+  const prog=effectiveDay(di);
   const uid=activeProfile()?.id;
   const prCount=await computeSessionPRCount(uid, di, exRows);
   let totalCount=null;
