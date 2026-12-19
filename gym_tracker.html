@@ -2215,8 +2215,11 @@ async function renderDashTodayCard(){
   const el = document.getElementById('dashTodayCard');
   if(!el) return;
   const todayIdx = new Date().getDay()===0?6:new Date().getDay()-1;
-  const prog = activeProgram();
-  const day = prog[todayIdx] || {type:'rest'};
+  // effectiveDay (prog[todayIdx) DEGIL) - yoksa "📝 Bu Günü Düzenle" ile
+  // bugüne özel değiştirilmiş bir gün (ör. Rest -> Full) Ana Sayfa'da hâlâ
+  // BASE programdaki (değişmemiş) haliyle gösterilirdi - bkz. effectiveDay
+  // yorumundaki ayni sinif bug (toggleSet/confirmFinishDay/vb).
+  const day = effectiveDay(todayIdx) || {type:'rest'};
   const uid = activeProfile()?.id;
 
   if(day.type==='full' && day.exercises && day.exercises.length){
