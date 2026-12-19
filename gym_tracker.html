@@ -4097,6 +4097,37 @@ function setDayOverrideName(v){ _dayOverrideEdit.name=v; }
 function addDayOverrideEx(){ _dayOverrideEdit.exercises.push({name:'', sets:3, reps:'10'}); renderDayOverrideModal(); }
 function delDayOverrideEx(i){ _dayOverrideEdit.exercises.splice(i,1); renderDayOverrideModal(); }
 function updateDayOverrideEx(i, field, val){ _dayOverrideEdit.exercises[i][field] = field==='sets' ? (parseInt(val)||1) : val; }
+// "Bu Günü Düzenle" formundaki egzersiz adı kutusu eskiden duz bir <input>
+// idi - EXERCISE_DB'ye karsi hic oneri/otomatik-tamamlama yoktu, kullanici
+// her seferinde adi TAMAMEN KENDI eline yazmak zorundaydi (ana Antrenman
+// ekranindaki "+ Yeni Egzersiz Ekle" formunun aksine). Asagidaki iki
+// fonksiyon o formdaki filterExercises/selectExercise ile AYNI EXERCISE_DB
+// eslemesini, bu modalin coklu (satir basina bir tane) girdi alanlarina
+// uyarlar.
+function filterDayOverrideEx(i, query){
+  const sugg = document.getElementById('doexSugg-'+i);
+  if(!sugg) return;
+  const q = (query||'').toLowerCase().trim();
+  if(!q){ sugg.style.display='none'; return; }
+  const matches = EXERCISE_DB.filter(e=>e.name.toLowerCase().includes(q)||e.muscle.toLowerCase().includes(q)).slice(0,8);
+  if(!matches.length){ sugg.style.display='none'; return; }
+  window._doexMatches = matches;
+  sugg.style.display='block';
+  sugg.innerHTML = matches.map((e,mi)=>`<div onclick="selectDayOverrideEx(${i},${mi})" style="padding:10px 14px;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.05)" onmouseover="this.style.background='rgba(232,93,4,.06)'" onmouseout="this.style.background='none'">
+    <div style="font-size:12px;font-weight:500;color:var(--text)">${e.name}</div>
+    <div style="font-size:10px;color:var(--text-muted);margin-top:2px">${e.muscle}</div>
+  </div>`).join('');
+}
+function selectDayOverrideEx(i, mi){
+  const ex = window._doexMatches && window._doexMatches[mi];
+  if(!ex) return;
+  updateDayOverrideEx(i,'name',ex.name);
+  _dayOverrideEdit.exercises[i].muscle = ex.muscle;
+  const inp = document.getElementById('doex-name-'+i);
+  if(inp) inp.value = ex.name;
+  const sugg = document.getElementById('doexSugg-'+i);
+  if(sugg) sugg.style.display='none';
+}
 function addDayOverrideAmrapEx(){ _dayOverrideEdit.amrap.exercises.push({name:'', reps:10}); renderDayOverrideModal(); }
 function delDayOverrideAmrapEx(i){ _dayOverrideEdit.amrap.exercises.splice(i,1); renderDayOverrideModal(); }
 function updateDayOverrideAmrapEx(i, field, val){ _dayOverrideEdit.amrap.exercises[i][field] = field==='reps' ? (parseInt(val)||1) : val; }
@@ -4114,7 +4145,10 @@ function renderDayOverrideModal(){
     bodyHtml = `<div style="margin-top:14px">
       <label style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px">Egzersizler</label>
       ${st.exercises.map((ex,i)=>`<div style="display:flex;gap:6px;margin-top:8px;align-items:center">
-        <input value="${ex.name}" placeholder="Egzersiz adı" onchange="updateDayOverrideEx(${i},'name',this.value)" style="flex:2;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px;color:var(--text);font-size:12px">
+        <div style="position:relative;flex:2">
+          <input id="doex-name-${i}" value="${ex.name}" placeholder="Egzersiz ara..." oninput="filterDayOverrideEx(${i},this.value)" onfocus="this.select();filterDayOverrideEx(${i},this.value)" onblur="setTimeout(()=>{const s=document.getElementById('doexSugg-${i}');if(s)s.style.display='none';},200)" onchange="updateDayOverrideEx(${i},'name',this.value)" autocomplete="off" style="width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px;color:var(--text);font-size:12px">
+          <div id="doexSugg-${i}" style="display:none;position:absolute;top:100%;left:0;right:0;background:var(--surface2);border:1px solid rgba(232,93,4,.2);border-radius:8px;max-height:200px;overflow-y:auto;z-index:100;margin-top:4px"></div>
+        </div>
         <input type="number" min="1" value="${ex.sets}" onchange="updateDayOverrideEx(${i},'sets',this.value)" style="width:48px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px;color:var(--text);font-size:12px;text-align:center">
         <input value="${ex.reps}" placeholder="reps" onchange="updateDayOverrideEx(${i},'reps',this.value)" style="width:56px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px;color:var(--text);font-size:12px;text-align:center">
         <button onclick="delDayOverrideEx(${i})" style="background:none;border:none;color:#ff5c38;font-size:16px;cursor:pointer">✕</button>
