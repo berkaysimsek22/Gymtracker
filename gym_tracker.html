@@ -2626,8 +2626,11 @@ async function toggleDashWater(i){
 let weekOffset = 0; // 0 = this week, -1 = last week, +1 = next week
 
 function renderWeekGrid() {
-  const days = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-  const today = new Date().getDay();
+  // Pazartesi'den basliyor (eskiden Pazar once gosterilirdi, haftanin geri
+  // kalani Pazartesi-indeksli (prog[0]=Pazartesi..prog[6]=Pazar) oldugu icin
+  // bu hem kullanicinin beklentisine hem "Bu Hafta" etiketine (Pazartesi
+  // baslangicli) uymuyordu.
+  const days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
   // Check which program days have been completed (by day_name match)
   const uid = activeProfile()?.id;
   // Only show completed for the displayed week
@@ -2671,13 +2674,16 @@ function renderWeekGrid() {
   ['weekLabel','weekLabelWO'].forEach(id=>{ const el=document.getElementById(id); if(el) el.textContent=lblTxt; });
 
   const gridHtml = days.map((d,i) => {
-    const pi = i===0?6:i-1;
-    // Bu hucrenin gercek takvim tarihi (hafta ofsetiyle) - tamamlanma
-    // kontrolu artik bu tarihe gore yapiliyor, isim eslesmesine gore degil.
-    const now = new Date();
-    const dayDiff = i - now.getDay() + weekOffset * 7;
-    const dayDate = new Date(now);
-    dayDate.setDate(now.getDate() + dayDiff);
+    const pi = i; // days artik Pazartesi-indeksli, prog[] ile birebir ayni sira
+    // Bu hucrenin gercek takvim tarihi - DOGRUDAN bu haftanin Pazartesi'sinden
+    // (weekStartDisplay, yukarida zaten dogru hesaplandi) turetiliyor. Eskiden
+    // "i - bugunun getDay()'i" ile BUGUNE GORECELI hesaplaniyordu - days dizisi
+    // Pazar'i Pazartesi'den ONCE gosterdigi icin (i=0) bu, Pazar hucresini hep
+    // YANLIS takvim gunune (bu haftanin degil, Pazartesi'den once gelen - yani
+    // ONCEKI haftanin - Pazar'ina) esliyordu: o hucrenin tamamlanma/override
+    // durumu hep yanlis cikiyordu.
+    const dayDate = new Date(weekStartDisplay);
+    dayDate.setDate(weekStartDisplay.getDate() + i);
     // Gun bazli override (day_overrides) varsa haftalik grid'de de onu
     // gostersin - yoksa sekmeye tiklayinca goreceginle (renderDayContent)
     // tutarsiz gorunurdu. dayOverrideCache sadece BU haftayi tuttugu icin
@@ -2697,8 +2703,14 @@ function renderWeekGrid() {
     if(day.type==='hiit'||day.type==='cardio'){dc='hiit-d';lbl='HIIT'}
     if(day.type==='amrap'){dc='amrap-d';lbl=(day.name||'WOD').substring(0,6)}
     if(isDone){dc = isExtra?'extra-d':'done-d'; lbl='✓'}
-    if(i===today){dc+=' today-d';if(!isDone)lbl=(day.type==='rest'?'Rest':shortName)}
-    const isToday = i===today;
+    // Eskiden "i===today" (gorsel sutun konumu BUGUNUN haftanin-gunu NUMARASIYLA
+    // ayni mi) kontrol ediliyordu - bu, weekOffset!==0 (ör. "Geçen Hafta")
+    // goruntulenirken de ayni haftanin-gunu konumundaki hucreyi (ör. Pazar
+    // sutunu) yanlislikla "bugun" gibi turuncu isikla gosteriyordu. Artik
+    // hucrenin GERCEK takvim tarihi bugune esit mi diye bakiliyor - bu da
+    // dogal olarak sadece weekOffset===0 oldugunda (ve dogru gunde) true olur.
+    const isToday = localDateStr(dayDate) === todayStr();
+    if(isToday){dc+=' today-d';if(!isDone)lbl=(day.type==='rest'?'Rest':shortName)}
     const dayLabel = editMode && canEdit()
       ? `<input class="wday-edit-inp" value="${day.name||''}" onclick="event.stopPropagation()" onchange="changeDayNameOnly(${pi},this.value)" style="background:rgba(232,93,4,.1);border:1px solid rgba(232,93,4,.3);border-radius:4px;padding:1px 3px;font-size:8px;color:var(--acc);width:52px;outline:none;text-align:center">`
       : `<div class="wday-lbl">${lbl}</div>`;
