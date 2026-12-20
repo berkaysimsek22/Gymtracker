@@ -906,6 +906,16 @@ let altPrograms = {}; // userId -> "B haftasi" program array (sadece alternan pr
 let setCache = {}; // key -> set data
 let nutCache = {}; // userId_date -> nutrition data
 let sessionCache = []; // session logs for current view
+// sessionCache sadece EN SON 50 session_logs satırını tutuyor (bkz.
+// loadSessionLogs) - sık antrenman yapan/çok kayıtlı bir hesapta bu, birkaç
+// hafta geriye bile gitmeden dolup taşabiliyordu: "Geçen Hafta"ya (ya da daha
+// eskiye) geçince, o haftada GERÇEKTEN tamamlanmış günler bile sessionCache'te
+// artık yer almadığı için haftalık gridde hiç ✓ görünmüyordu. weekSessionCacheExtra
+// (hafta başlangıcı "YYYY-MM-DD" -> o haftaya ait session_logs satırları),
+// mevcut diğer haftalık sorgular (computeWeeklyCheckinData'daki gte/lt) ile
+// AYNI desenle, görüntülenen haftayı DOĞRUDAN Supabase'den çekip tamamlanma
+// bilgisini her zaman doğru gösterir - bkz. ensureWeekSessionsLoaded.
+let weekSessionCacheExtra = {};
 let curDay = 0;
 // Kullanici Antrenman ekraninda elle bir gun sectiginde (selDW/selDay) o
 // gunu hatirliyoruz ki uygulamadan cikip girince ayni gunde devam etsin
@@ -1181,6 +1191,11 @@ function findExerciseGif(name){
 async function loadSessionLogs(userId) {
   const {data} = await sb.from('session_logs').select('*').eq('user_id', userId).order('logged_at', {ascending:false}).limit(50);
   sessionCache = data || [];
+  // Profil degisti/veri mutasyona ugradi (finishDay/undoFinish/resetWorkoutStats
+  // vb. hepsi bu fonksiyonu cagirir) - gecmis haftalar icin onbellege alinmis
+  // (weekSessionCacheExtra) sonuclar artik BASKA bir profile ya da ESKI bir
+  // duruma ait olabilir, bu yuzden sifirlaniyor.
+  weekSessionCacheExtra = {};
 }
 
 // workout_sets satırının taşıdığı exercise_name, bugün o (day_index,
@@ -2630,7 +2645,14 @@ function renderWeekGrid() {
   // "Gün B" gibi bir isim haftanin birden fazla gununde (ör. hem Sali hem
   // Cuma) kullanildiginda, bir gunu tamamlamak isim eslesmesi yuzunden
   // HENUZ GELMEMIS diger gunu de (Cuma) "tamamlandi" gosteriyordu.
-  const completedByDate = new Set((sessionCache||[])
+  // weekSessionCacheExtra[weekKey] varsa (bu hafta Supabase'den dogrudan
+  // cekilmisse) sessionCache'in sinirli (en son 50) onbellegi yerine ONU
+  // kullan - yoksa "Geçen Hafta" (ya da daha eskisi) her zaman bos gorunebilir
+  // (bkz. weekSessionCacheExtra yorumu).
+  const weekKey = localDateStr(weekStartDisplay);
+  if(weekOffset!==0 && !weekSessionCacheExtra[weekKey]) ensureWeekSessionsLoaded(weekOffset);
+  const completedSource = weekSessionCacheExtra[weekKey] || sessionCache;
+  const completedByDate = new Set((completedSource||[])
     .filter(s => { const d = new Date(s.logged_at); return d >= weekStartDisplay && d < weekEndDisplay; })
     .map(s => localDateStr(new Date(s.logged_at))));
 
@@ -5008,6 +5030,33 @@ async function clearDayConfirm(di){
 
 function changeWeek(dir){
   weekOffset += dir;
+  renderWeekGrid();
+}
+
+// Gecmis/gelecek bir haftaya (weekOffset!==0) gecilince o haftanin
+// session_logs'unu DOGRUDAN Supabase'den ceker (computeWeeklyCheckinData'daki
+// gte/lt sorgusuyla AYNI desen) - sessionCache'in sinirli (en son 50)
+// onbellegine guvenmek "Geçen Hafta" gibi gorunumlerin yanlislikla bos
+// gorunmesine yol aciyordu (bkz. weekSessionCacheExtra yorumu).
+async function ensureWeekSessionsLoaded(offsetVal){
+  const uid = activeProfile()?.id;
+  if(!uid) return;
+  const baseDate = new Date();
+  baseDate.setDate(baseDate.getDate() + offsetVal*7);
+  const weekStart = new Date(baseDate);
+  weekStart.setDate(baseDate.getDate() - (baseDate.getDay()===0?6:baseDate.getDay()-1));
+  weekStart.setHours(0,0,0,0);
+  const weekEnd = new Date(weekStart);
+  weekEnd.setDate(weekStart.getDate() + 7);
+  const key = localDateStr(weekStart);
+  if(weekSessionCacheExtra[key]) return;
+  const {data, error} = await sb.from('session_logs').select('day_name,logged_at')
+    .eq('user_id', uid).gte('logged_at', weekStart.toISOString()).lt('logged_at', weekEnd.toISOString());
+  if(error) return;
+  // Sorgu surerken profil degismis olabilir - artik gecersiz/baska bir
+  // kullaniciya ait veriyi ortak onbellege yazmamak icin.
+  if(activeProfile()?.id !== uid) return;
+  weekSessionCacheExtra[key] = data || [];
   renderWeekGrid();
 }
 
