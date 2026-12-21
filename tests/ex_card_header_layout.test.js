@@ -55,7 +55,7 @@ function makeFakeDoc() {
 
 function buildCard(ex) {
   const factory = new Function(
-    'activeProfile', 'activeProgram', 'setCache', 'weekOffset', 'editMode',
+    'activeProfile', 'activeProgram', 'setCache', 'weekOffset', 'curDayOffset', 'editMode',
     'canEdit', 'dashMuscleRegion', 'findExerciseGif', 'document',
     parts + '\nreturn buildExCard;'
   );
@@ -63,6 +63,7 @@ function buildCard(ex) {
     () => ({ id: 'u1' }),
     () => ([{ exercises: [{}, {}] }]),
     {},
+    0,
     0,
     false,
     () => true,

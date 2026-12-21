@@ -54,7 +54,7 @@ function makeFakeDoc() {
 
 function buildCard({ canEditHere, editMode = false }) {
   const factory = new Function(
-    'activeProfile', 'activeProgram', 'setCache', 'weekOffset', 'editMode',
+    'activeProfile', 'activeProgram', 'setCache', 'weekOffset', 'curDayOffset', 'editMode',
     'canEdit', 'dashMuscleRegion', 'findExerciseGif', 'document',
     parts + '\nreturn buildExCard;'
   );
@@ -62,6 +62,7 @@ function buildCard({ canEditHere, editMode = false }) {
     () => ({ id: 'u1' }),
     () => ([{ exercises: [{}, {}] }]),
     {},
+    0,
     0,
     editMode,
     () => canEditHere,

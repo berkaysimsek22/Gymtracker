@@ -917,6 +917,16 @@ let sessionCache = []; // session logs for current view
 // bilgisini her zaman doğru gösterir - bkz. ensureWeekSessionsLoaded.
 let weekSessionCacheExtra = {};
 let curDay = 0;
+// curDay'in acildigi gun hangi haftaya (haftalik grid'deki weekOffset'e)
+// aitti - varsayilan 0 (bu hafta). selDW ile "Geçen Hafta"/"Gelecek Hafta"
+// gridinden bir gune tiklanirsa o anki weekOffset buraya kopyalanir, boylece
+// o gunu Tamamla/dateForDayIndex/isDayDoneThisWeek gibi TAKVIM TARIHINE
+// yazan/okuyan her yer dogru (TIKLANAN) haftaya gore calisir - eskiden
+// hepsi sessizce "bu hafta"yi varsayiyordu, bu da gecmis bir haftadan
+// tamamlanan bir gunun session_logs kaydinin YANLIS haftaya (bu haftanin
+// ayni gunu) dusmesine, dolayisiyla o gecmis haftanin gridinde hic
+// tiklenmemis gibi gorunmeye neden oluyordu.
+let curDayOffset = 0;
 // Kullanici Antrenman ekraninda elle bir gun sectiginde (selDW/selDay) o
 // gunu hatirliyoruz ki uygulamadan cikip girince ayni gunde devam etsin
 // (bkz. showMainApp - bugune otomatik sifirlanan diger curDay atamalari
@@ -1785,6 +1795,7 @@ async function switchViewUser(userId) {
   await loadSavedSplits(userId);
   const _todayJS = new Date().getDay();
   curDay = _todayJS === 0 ? 6 : _todayJS - 1;
+  curDayOffset = 0;
   editMode = false;
   renderAdminTabs();
   renderAll();
@@ -2195,6 +2206,7 @@ async function renderDashWeightTrend(){
 
 function goToTodayWorkout(){
   curDay = new Date().getDay()===0?6:new Date().getDay()-1;
+  curDayOffset = 0;
   showScreen('workout', navBtnFor('workout'));
   renderWeekGrid();
   renderDayContent(curDay);
@@ -2732,6 +2744,7 @@ function renderWeekGrid() {
 }
 function selDW(i){
   curDay=i;
+  curDayOffset=weekOffset;
   persistCurDay();
   showScreen('workout',navBtnFor('workout'));
   renderWeekGrid();
@@ -3195,7 +3208,7 @@ function showExtraWorkoutSummary(name, setsDone, durationSec){
 async function saveExtraWorkout(name, setsDone){
   const uid = activeProfile()?.id;
   if(!uid) return;
-  const {error} = await insertSessionLog({user_id:uid, day_name:name, sets_done:setsDone, volume:0, logged_at:new Date().toISOString()});
+  const {error} = await insertSessionLog({user_id:uid, day_name:name, sets_done:setsDone, volume:0, logged_at:dateForDayIndex(curDay, curDayOffset).toISOString()});
   if(error){ alert('Kaydedilemedi: '+error.message); return; }
   await loadSessionLogs(uid);
   renderWeekGrid();
@@ -3208,7 +3221,7 @@ async function saveExtraWorkout(name, setsDone){
 // Dinlenme gununde o GUNUN TAKVIM TARIHINDE zaten loglanmis bir seans var
 // mi (No Excuse/Cindy/Bring Sally Up gibi) - varsa goster/sil imkani sunmak icin.
 function findExtraWorkoutLogForDay(di){
-  const targetKey = localDateStr(dateForDayIndex(di));
+  const targetKey = localDateStr(dateForDayIndex(di, curDayOffset));
   return (sessionCache||[]).find(s => localDateStr(new Date(s.logged_at))===targetKey);
 }
 async function deleteExtraWorkoutLog(id, di){
@@ -3844,7 +3857,7 @@ async function avgMacrosAllTime(userId){
 }
 
 function renderDayTabs(){} // removed
-async function selDay(i){curDay=i;persistCurDay();editMode=false;renderDayTabs();await renderDayContent(i);}
+async function selDay(i){curDay=i;curDayOffset=0;persistCurDay();editMode=false;renderDayTabs();await renderDayContent(i);}
 
 // skipFetch=true: workout_sets'i sunucudan YENIDEN OKUMADAN, mevcut
 // setCache'ten ciziyor. finishDay basarili flush'tan HEMEN SONRA bunu
@@ -4400,7 +4413,7 @@ function buildExCard(ex, di, ei, prevSets, isOverride) {
     // agirlik/tekrarin yanlislikla gosterilmemesi icin kullanir (bkz. orada).
     if(!setCache[k]) setCache[k]={};
     setCache[k].exercise_name = ex.name;
-    const sd=setCache[k], isDone=weekOffset===0&&!!sd.done;
+    const sd=setCache[k], isDone=weekOffset===curDayOffset&&!!sd.done;
     // setsDef varsa (bkz. _woExDetailed) her setin kendi hedef tekrar
     // sayisi/turu/efor yuzdesi burada okunuyor; yoksa eski davranis
     // (tum setler icin ayni "reps" araligi) korunuyor.
@@ -4980,6 +4993,7 @@ async function changeDay(di, newDay){
   const permutation = Array.from({length:n}, (_,i)=>({from:(di+i)%n, to:(targetIdx+i)%n}));
   await migrateWorkoutSetsForDayPermutation(uid, permutation, usingAlt?7:0);
   curDay = targetIdx;
+  curDayOffset = 0;
   persistCurDay();
   saveProgram(uid);
   renderAll();
@@ -5249,9 +5263,10 @@ function finalizeWorkoutTimer(uid, di){
 }
 
 // Program dizisindeki "di" indeksinin (prog[di], Pazartesi-indeksli: 0=Pzt..
-// 6=Paz) BU HAFTA icindeki gercek takvim tarihini dondurur - renderWeekGrid'in
+// 6=Paz) "offset" haftasi icindeki (0=bu hafta, -1=gecen hafta, +1=gelecek
+// hafta - bkz. weekOffset) gercek takvim tarihini dondurur - renderWeekGrid'in
 // hucre tarihi hesabiyla (weekStartDisplay + i gun) AYNI mantik, saat 12:00'ye
-// sabitlenmis (gun sinirinda UTC kaymasi olmasin diye).
+// sabitlenmis (gun sinirinda UTC kaymasi onlenir).
 //
 // ESKIDEN "(di+1)%7 - bugunun getDay()'i" ile BUGUNE GORECELI hesaplaniyordu -
 // bu, Pazar (di=6) icin, bugun Pazar'in KENDISI DEGILSE, hep GERIYE (bir
@@ -5260,10 +5275,17 @@ function finalizeWorkoutTimer(uid, di){
 // override kaydetme, "bugune ozel" tarih etiketleri) Pazar gunu icin bugun
 // Pazar olmayan her gunde YANLIS takvim tarihine yaziyordu/okuyordu - bu da
 // haftalik gridde "yanlis gune tik atilmis gibi" gorunmesine yol aciyordu.
-function dateForDayIndex(di){
+//
+// offset parametresi SONRADAN eklendi: "Geçen Hafta" gridinden bir gune
+// tiklayip (selDW) o gunu tamamlayinca, eskiden offset HER ZAMAN 0 (bu
+// hafta) sayildigi icin tamamlanma kaydi YANLIS haftaya (bu haftanin ayni
+// gunu) yaziliyordu - gercek tiklanan haftanin gridinde hic tik gorunmuyordu.
+// Artik curDayOffset (acilan gunun hangi haftadan acildigi) bu fonksiyona
+// iletiliyor, bkz. selDW/curDayOffset tanimi.
+function dateForDayIndex(di, offset=0){
   const now = new Date();
   const monday = new Date(now);
-  monday.setDate(now.getDate() - (now.getDay()===0?6:now.getDay()-1));
+  monday.setDate(now.getDate() - (now.getDay()===0?6:now.getDay()-1) + offset*7);
   const d = new Date(monday);
   d.setDate(monday.getDate() + di);
   d.setHours(12,0,0,0);
@@ -5294,7 +5316,7 @@ async function insertSessionLog(row){
 // bu hafta degil - eskiden ayni isimli (ör. "Gün B") baska bir gun bu hafta
 // loglandiysa, ilgisiz bir gun de yanlislikla "tamamlandi" gosteriyordu.)
 function isDayDoneThisWeek(dayName, di){
-  const targetKey = localDateStr(dateForDayIndex(di));
+  const targetKey = localDateStr(dateForDayIndex(di, curDayOffset));
   return sessionCache.some(s=>s.day_name===dayName && localDateStr(new Date(s.logged_at))===targetKey);
 }
 
@@ -5451,7 +5473,7 @@ async function showWorkoutCompleteModal(di, durationSec, vol, logId, exRows){
   const modal=document.createElement('div');
   modal.id='workoutCompleteModal';
   modal.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.92);display:flex;align-items:center;justify-content:center;z-index:700;padding:20px';
-  const dateTxt=dateForDayIndex(di).toLocaleDateString('tr-TR',{day:'numeric',month:'long',weekday:'long'});
+  const dateTxt=dateForDayIndex(di, curDayOffset).toLocaleDateString('tr-TR',{day:'numeric',month:'long',weekday:'long'});
   const durTxt=durationSec!=null?fmtDuration(durationSec):'-';
   const exHtml=exRows.map(r=>{
     const bestTxt=r.best&&r.best.weight?`${r.best.weight} kg x ${r.best.reps}`:'-';
@@ -5513,7 +5535,7 @@ async function finishDay(di,sets,vol,skippedSets){
   // bu da butona basilan an baska bir gunun icerigini goruntuluyorsan (ör. curDay
   // Pazartesi'de kalmisken Sali gunu basmak) tamamlanmayi YANLIS takvim gunune
   // (Sali) yaziyordu.
-  const {data,error}=await insertSessionLog({user_id:uid,day_name:prog.name,sets_done:sets,volume:vol,duration_sec:durationSec,skipped_sets:(skippedSets&&skippedSets.length)?skippedSets:null,logged_at:dateForDayIndex(di).toISOString()});
+  const {data,error}=await insertSessionLog({user_id:uid,day_name:prog.name,sets_done:sets,volume:vol,duration_sec:durationSec,skipped_sets:(skippedSets&&skippedSets.length)?skippedSets:null,logged_at:dateForDayIndex(di, curDayOffset).toISOString()});
   if(error){alert('Hata: '+error.message);return;}
   await loadSessionLogs(uid);
   renderWeekGrid();
@@ -5540,7 +5562,7 @@ async function confirmUnfinishDay(di){
   if(!prog || !uid) return;
   // Buton zaten isDayDoneThisWeek(day.name, di) kriterine gore gosteriliyor -
   // ayni mantikla, di'nin gercek takvim tarihine ait kaydi hedefliyoruz.
-  const targetKey = localDateStr(dateForDayIndex(di));
+  const targetKey = localDateStr(dateForDayIndex(di, curDayOffset));
   const target = sessionCache.find(s=>s.day_name===prog.name && localDateStr(new Date(s.logged_at))===targetKey);
   if(!target) return;
   if(!confirm(`"${prog.name}" için tamamlanma kaydı kaldırılsın mı?`)) return;
@@ -5780,7 +5802,7 @@ async function finishAmrapDay(di){
   const prevBest=sessionCache.filter(s=>s.day_name===day.name).reduce((best,s)=>Math.max(best, s.sets_done||0), 0);
   const {data,error}=await insertSessionLog({
     user_id:uid, day_name:day.name, sets_done:amrapRounds, volume:totalReps,
-    duration_sec:elapsedSec, logged_at:dateForDayIndex(di).toISOString()
+    duration_sec:elapsedSec, logged_at:dateForDayIndex(di, curDayOffset).toISOString()
   });
   if(error){ alert('Kaydedilemedi: '+error.message); return; }
   saveAmrapState(uid, di, null);
@@ -7420,6 +7442,7 @@ async function doApplySavedSplit(split, startIdx){
   delete altPrograms[p.id];
   await saveProgram(p.id);
   curDay = todayIdx;
+  curDayOffset = 0;
   showScreen('workout', navBtnFor('workout'));
   renderAll();
   const t=document.createElement('div');
@@ -7984,6 +8007,7 @@ async function doApplyCustomSplit(startIdx){
   delete altPrograms[p.id];
   await saveProgram(p.id);
   curDay = todayIdx;
+  curDayOffset = 0;
   showScreen('workout', navBtnFor('workout'));
   renderAll();
   const t=document.createElement('div');
@@ -8535,6 +8559,7 @@ async function doApplyPopularSplit(split, startIdx){
   else { delete altPrograms[p.id]; }
   await saveProgram(p.id);
   curDay = todayIdx;
+  curDayOffset = 0;
   showScreen('workout', navBtnFor('workout'));
   renderAll();
   const t=document.createElement('div');
@@ -12911,6 +12936,7 @@ async function applyEditableProgram(){
   programs[p.id] = editableProg;
   await saveProgram(p.id);
   curDay = new Date().getDay()===0?6:new Date().getDay()-1;
+  curDayOffset = 0;
   showScreen('workout', navBtnFor('workout'));
   renderAll();
   const t=document.createElement('div');

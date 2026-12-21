@@ -70,7 +70,7 @@ function makeBuildExCard({ editMode, canEditVal }) {
     }),
   };
   const factory = new Function(
-    'document', 'activeProfile', 'setCache', 'activeProgram', 'canEdit', 'editMode', 'weekOffset', 'findExerciseGif',
+    'document', 'activeProfile', 'setCache', 'activeProgram', 'canEdit', 'editMode', 'weekOffset', 'curDayOffset', 'findExerciseGif',
     parts + '\nreturn buildExCard;'
   );
   return factory(
@@ -80,6 +80,7 @@ function makeBuildExCard({ editMode, canEditVal }) {
     () => ([{ exercises: [{ name: 'X', sets: 3, reps: '10', muscle: 'Göğüs', restSec: 90 }] }]),
     () => canEditVal,
     editMode,
+    0,
     0,
     () => null
   );
