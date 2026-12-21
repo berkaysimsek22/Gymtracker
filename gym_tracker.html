@@ -5248,15 +5248,24 @@ function finalizeWorkoutTimer(uid, di){
   return durationSec;
 }
 
-// Program dizisindeki "di" indeksinin (prog[di]) BU HAFTA icindeki gercek
-// takvim tarihini dondurur - renderWeekGrid'in hucre tarihi hesabiyla ayni
-// mantik (pi -> haftanin gunu -> tarih), saat 12:00'ye sabitlenmis (gun
-// sinirinda UTC kaymasi olmasin diye).
+// Program dizisindeki "di" indeksinin (prog[di], Pazartesi-indeksli: 0=Pzt..
+// 6=Paz) BU HAFTA icindeki gercek takvim tarihini dondurur - renderWeekGrid'in
+// hucre tarihi hesabiyla (weekStartDisplay + i gun) AYNI mantik, saat 12:00'ye
+// sabitlenmis (gun sinirinda UTC kaymasi olmasin diye).
+//
+// ESKIDEN "(di+1)%7 - bugunun getDay()'i" ile BUGUNE GORECELI hesaplaniyordu -
+// bu, Pazar (di=6) icin, bugun Pazar'in KENDISI DEGILSE, hep GERIYE (bir
+// ONCEKI haftanin Pazar'ina) sapiyordu: "Bu Günü Taşı"/day_overrides/
+// session_logs.logged_at gibi bunu kullanan HER sey (gunu tamamlama,
+// override kaydetme, "bugune ozel" tarih etiketleri) Pazar gunu icin bugun
+// Pazar olmayan her gunde YANLIS takvim tarihine yaziyordu/okuyordu - bu da
+// haftalik gridde "yanlis gune tik atilmis gibi" gorunmesine yol aciyordu.
 function dateForDayIndex(di){
-  const i = (di+1) % 7; // pi -> haftanin günü (0=Paz..6=Cmt, Date.getDay() ile ayni)
   const now = new Date();
-  const d = new Date(now);
-  d.setDate(now.getDate() + (i - now.getDay()));
+  const monday = new Date(now);
+  monday.setDate(now.getDate() - (now.getDay()===0?6:now.getDay()-1));
+  const d = new Date(monday);
+  d.setDate(monday.getDate() + di);
   d.setHours(12,0,0,0);
   return d;
 }
