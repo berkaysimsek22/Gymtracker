@@ -65,7 +65,7 @@ function buildCard(ex) {
     }),
   };
   const factory = new Function(
-    'document', 'activeProfile', 'setCache', 'activeProgram', 'canEdit', 'editMode', 'weekOffset', 'findExerciseGif',
+    'document', 'activeProfile', 'setCache', 'activeProgram', 'canEdit', 'editMode', 'weekOffset', 'curDayOffset', 'findExerciseGif',
     parts + '\nreturn buildExCard;'
   );
   const buildExCard = factory(
@@ -75,6 +75,7 @@ function buildCard(ex) {
     () => ([{ exercises: [ex] }]),
     () => false,
     false,
+    0,
     0,
     () => null
   );
