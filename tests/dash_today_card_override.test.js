@@ -16,6 +16,7 @@
 //
 // Çalıştırmak için: node tests/dash_today_card_override.test.js
 
+require('./_globals');
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');

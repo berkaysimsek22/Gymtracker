@@ -67,7 +67,6 @@ const parts = [
   extractFunction('bodySvg'),
   extractFunction('muscleVolumeColor'),
   extractFunction('muscleVolumeLabel'),
-  extractFunction('dailyMuscleVolumeColor'),
   extractFunction('dailyMuscleVolumeLabel'),
   extractFunction('showMuscleVisual'),
 ].join('\n');

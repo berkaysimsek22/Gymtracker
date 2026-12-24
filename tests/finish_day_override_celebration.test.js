@@ -19,6 +19,9 @@
 //
 // Çalıştırmak için: node tests/finish_day_override_celebration.test.js
 
+require('./_globals');
+global.curDayOffset = 0;
+global.dateForDayIndex = () => new Date();
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');

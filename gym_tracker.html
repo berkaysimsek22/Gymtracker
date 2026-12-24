@@ -15,9 +15,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>LOCKIN</title>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script src="vendor/supabase-js-2.121.0.js"></script>
+<script src="vendor/chart-4.4.4.js" defer></script>
 <script>
 // Tema <style> bloğundan ÖNCE, mümkün olan en erken anda uygulanır - yoksa
 // sayfa önce koyu temayla boyanıp bir an sonra açığa döner (flash of wrong theme).
@@ -334,6 +333,7 @@ button:active{transform:scale(.97)}
 .snum{font-family:'Inter',sans-serif;font-weight:700;font-size:14px;color:var(--text-muted);line-height:1;text-align:center;display:flex;flex-direction:column;align-items:center;gap:2px}
 .sdone .snum{color:var(--success)}
 .warmup-row .snum{color:var(--warning)}
+#outboxPill{position:fixed;top:calc(env(safe-area-inset-top) + 6px);left:50%;transform:translateX(-50%);z-index:650;pointer-events:none;background:var(--surface2);border:1px solid var(--border-strong);color:var(--text-sub);border-radius:999px;padding:4px 12px;font-size:11px;white-space:nowrap}
 .rir-badge{font-family:'Inter',sans-serif;display:inline-flex;align-items:center;justify-content:center;min-width:15px;height:13px;padding:0 3px;border-radius:5px;font-size:8px;font-weight:700;line-height:1}
 .rir-badge-0{background:rgba(239,68,68,.18);color:var(--danger)}
 .rir-badge-1{background:rgba(255,146,51,.18);color:#ff9233}
@@ -655,7 +655,7 @@ button:active{transform:scale(.97)}
           <label for="regPrivacyAccept" style="font-size:11.5px;color:var(--muted);line-height:1.5;cursor:pointer;text-transform:none;letter-spacing:normal"><a href="privacy.html" target="_blank" style="color:var(--acc)">Gizlilik politikasını</a> okudum ve kabul ediyorum</label>
         </div>
         <button class="auth-btn" id="regBtn" onclick="register()" disabled>Kayıt Ol</button>
-        <div class="auth-info">Kayıt olduktan sonra antrenörün seni sisteme ekleyecek.</div>
+        <div class="auth-info">Kayıt olunca hemen başlayabilirsin. E-postana doğrulama bağlantısı gelirse önce onu aç.</div>
       </div>
       <div class="auth-err" id="authErr"></div>
     </div>
@@ -878,7 +878,214 @@ button:active{transform:scale(.97)}
 // ── SUPABASE ──
 const SUPA_URL = 'https://iuanbkucwzvldrcksuek.supabase.co';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Iml1YW5ia3Vjd3p2bGRyY2tzdWVrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODA2NjM2OTcsImV4cCI6MjA5NjIzOTY5N30.Q9ISn3W_XmwAS0wBLfhs13nLP9GXLrV4sDvH4Io8x7M';
-const sb = supabase.createClient(SUPA_URL, SUPA_KEY);
+// ── ÇEVRİMDIŞI KATMAN ──
+// 1) Okumalar: başarılı her GET yanıtı Cache API'de saklanır, bağlantı yokken
+//    oradan döner. Beslenme bilerek dışarıda: bayat bir günün üstüne yazmak
+//    öğün kaybettirir.
+// 2) Yazmalar: set, set geçmişi ve "günü tamamla" kayıtları bağlantı yokken
+//    localStorage kuyruğuna girer, bağlantı gelince sırayla gönderilir.
+const READ_CACHE = 'lockin-data-v1';
+const READ_CACHE_MAX = 150;
+const READ_CACHE_TABLES = new Set(['profiles','programs','workout_sets','session_logs','set_history','day_overrides','exercises','custom_exercises','custom_foods','saved_splits','weight_logs','weekly_checkins','supplements','supplement_logs','target_history']);
+const staleTables = new Set(); // son okuması önbellekten gelen tablolar
+const lastReads = new Map(); // url -> {table, init}: yazma sonrası tazelemek için
+let cacheRefreshTimer = null;
+
+function isOffline(){ return navigator.onLine === false; }
+function isNetworkError(e){
+  if(!e) return false;
+  if(['AuthRetryableFetchError','AbortError','TimeoutError'].includes(e.name)) return true;
+  return /failed to fetch|networkerror|network request failed|load failed|timed? ?out|abort/i.test(e.message || String(e));
+}
+function readCacheKey(url){
+  const u = new URL(url);
+  u.searchParams.set('__u', currentUser?.id || '');
+  return u.toString();
+}
+async function readCachePut(key, res){
+  try{
+    const body = await res.text();
+    const c = await caches.open(READ_CACHE);
+    await c.put(key, new Response(body, {status:200, headers:{'content-type':res.headers.get('content-type')||'application/json'}}));
+    const keys = await c.keys();
+    for(let i=0; i<keys.length-READ_CACHE_MAX; i++) await c.delete(keys[i]);
+  }catch(e){ console.warn('okuma önbelleği yazılamadı:', e); }
+}
+async function readCacheGet(key){
+  try{ return (await (await caches.open(READ_CACHE)).match(key)) || null; }catch(e){ return null; }
+}
+async function appFetch(input, init={}){
+  const url = typeof input==='string' ? input : (input.url || String(input));
+  const m = /\/rest\/v1\/([a-z_]+)/.exec(url);
+  if(!m) return fetch(input, init);
+  const table = m[1], method = (init.method || 'GET').toUpperCase(), isRead = method==='GET';
+  const cacheable = isRead && READ_CACHE_TABLES.has(table) && !!currentUser && typeof caches!=='undefined';
+  const key = cacheable ? readCacheKey(url) : null;
+  const cached = key ? await readCacheGet(key) : null;
+  if(cached && isOffline()){ staleTables.add(table); return cached; }
+  const ctl = new AbortController();
+  init.signal?.addEventListener('abort', ()=>ctl.abort());
+  const timer = setTimeout(()=>ctl.abort(), isRead ? (cached ? 6000 : 15000) : 12000);
+  try{
+    const send = ()=>fetch(input, {...init, signal: ctl.signal});
+    // Saklı kopyası olmayan okumada anlık kopmaya karşı tek tekrar.
+    const res = await (isRead && !cached && !isOffline()
+      ? send().catch(async e=>{ if(ctl.signal.aborted) throw e; await new Promise(ok=>setTimeout(ok,600)); return send(); })
+      : send());
+    if(key && res.ok){
+      staleTables.delete(table);
+      lastReads.set(url, {table, init});
+      readCachePut(key, res.clone());
+    }
+    if(!isRead && method!=='HEAD' && res.ok) scheduleCacheRefresh(table, new Headers(init.headers).get('Authorization'));
+    return res;
+  }catch(e){
+    if(cached){ staleTables.add(table); return cached; }
+    throw e;
+  }finally{ clearTimeout(timer); }
+}
+// Yazılan tablonun saklı okumaları bayatlar; kısa bir sessizlikten sonra tazelenir.
+// set_history yalnız eklenen bir kayıt olduğu ve büyüdüğü için tazelenmez.
+const cacheRefreshTables = new Set();
+function scheduleCacheRefresh(table, auth){
+  if(!READ_CACHE_TABLES.has(table) || table==='set_history') return;
+  cacheRefreshTables.add(table);
+  clearTimeout(cacheRefreshTimer);
+  cacheRefreshTimer = setTimeout(async ()=>{
+    const tables = [...cacheRefreshTables]; cacheRefreshTables.clear();
+    const reads = [...lastReads].filter(([,r])=>tables.includes(r.table)).slice(-15);
+    for(const [url, r] of reads){
+      const headers = new Headers(r.init.headers);
+      if(auth) headers.set('Authorization', auth);
+      try{ await appFetch(url, {...r.init, signal:undefined, headers}); }catch(e){ return; }
+    }
+  }, 8000);
+}
+// Süresi dolmuş oturum bağlantı yokken yenilenemez ve her istek yenilemeyi
+// bekleyip takılır. Çevrimdışıyken oturum süresi dolmamış gibi okunur; istekler
+// zaten önbellekten döner, bağlantı gelince gerçek süre yine geçerli olur.
+const offlineAwareStorage = {
+  getItem(k){
+    const raw = localStorage.getItem(k);
+    if(!raw || !isOffline()) return raw;
+    try{
+      const s = JSON.parse(raw);
+      if(s && s.access_token) return JSON.stringify({...s, expires_at: Math.floor(Date.now()/1000)+3600});
+    }catch(e){}
+    return raw;
+  },
+  setItem(k,v){ localStorage.setItem(k,v); },
+  removeItem(k){ localStorage.removeItem(k); },
+};
+
+const OUTBOX_KEY = 'lockin_outbox_v1';
+function readOutbox(){ try{ return JSON.parse(localStorage.getItem(OUTBOX_KEY)||'[]'); }catch(e){ return []; } }
+function writeOutbox(list){
+  try{ localStorage.setItem(OUTBOX_KEY, JSON.stringify(list)); }
+  catch(e){ console.error('kuyruk yazılamadı:', e); return false; }
+  updateOutboxPill();
+  return true;
+}
+function outboxAdd(list, item){ return [...list.filter(x=>x.id!==item.id), item]; }
+function enqueueOutbox(item){ return writeOutbox(outboxAdd(readOutbox(), {...item, by: currentUser?.id, at: Date.now()})); }
+function dropOutbox(id){
+  const list = readOutbox();
+  if(list.some(x=>x.id===id)) writeOutbox(list.filter(x=>x.id!==id));
+}
+function setOutboxId(userId, storeDi, ei, si){ return `set:${userId}:${storeDi}:${ei}:${si}`; }
+function pendingNutritionDrafts(){
+  try{ return Object.keys(localStorage).filter(k=>k.startsWith('nutDraft_')); }catch(e){ return []; }
+}
+function updateOutboxPill(){
+  const n = readOutbox().length + pendingNutritionDrafts().length;
+  let el = document.getElementById('outboxPill');
+  if(!n && !isOffline()){ el?.remove(); return; }
+  if(!el){
+    el = document.createElement('div');
+    el.id = 'outboxPill';
+    el.setAttribute('role','status');
+    document.body.appendChild(el);
+  }
+  el.textContent = (isOffline() ? 'Çevrimdışı' : 'Gönderiliyor') + (n ? ` · ${n} kayıt bekliyor` : '');
+}
+async function sendOutboxItem(item){
+  if(item.kind==='set'){
+    let row = item.row;
+    const write = (r)=>sb.from('workout_sets').upsert(r, {onConflict:'user_id,day_index,exercise_index,set_index'}).select();
+    let res = await write(row);
+    if(res.error && /exercise_name/i.test(res.error.message||'') && /column/i.test(res.error.message||'')){
+      const {exercise_name, ...rest} = row; row = rest;
+      res = await write(row);
+    }
+    if(res.error && /no unique|exclusion constraint|on conflict/i.test(res.error.message||'')){
+      const {data: existing, error} = await sb.from('workout_sets').select('id').eq('user_id',row.user_id).eq('day_index',row.day_index).eq('exercise_index',row.exercise_index).eq('set_index',row.set_index).limit(1);
+      if(error) return error;
+      res = existing?.length ? await sb.from('workout_sets').update(row).eq('id', existing[0].id).select() : await sb.from('workout_sets').insert(row).select();
+    }
+    return res.error;
+  }
+  if(item.kind==='history') return (await writeSetHistoryRow(item.row)).error;
+  if(item.kind==='historyDelete') return (await sb.from('set_history').delete().eq('id', item.rowId)).error;
+  if(item.kind==='session'){
+    // Yanıtı kaybolmuş bir kayıt sunucuya ulaşmış olabilir; ikinci kez eklenmez.
+    const {data, error} = await sb.from('session_logs').select('id').eq('user_id',item.row.user_id).eq('day_name',item.row.day_name).eq('logged_at',item.row.logged_at).limit(1);
+    if(error) return error;
+    return data?.length ? null : (await insertSessionLogOnline(item.row)).error;
+  }
+  return null;
+}
+let outboxFlushing = null;
+function flushOutbox(){
+  if(outboxFlushing) return outboxFlushing;
+  outboxFlushing = (async ()=>{
+    if(isOffline() || !currentUser) return readOutbox().length===0;
+    const {data} = await sb.auth.getSession();
+    if(!data?.session) return false;
+    for(const item of readOutbox().filter(x=>!x.by || x.by===currentUser.id)){
+      let error = null;
+      try{ error = await sendOutboxItem(item); }catch(e){ error = e; }
+      const list = readOutbox(), same = list.find(x=>x.id===item.id && x.at===item.at);
+      if(!error){ if(same) writeOutbox(list.filter(x=>x!==same)); continue; }
+      if(isNetworkError(error)) return false;
+      console.error('bekleyen kayıt gönderilemedi:', item.kind, error);
+      if(!same) continue;
+      same.tries = (same.tries||0)+1;
+      // Sunucunun kalıcı olarak reddettiği kayıt kuyruğu sonsuza dek tıkamasın.
+      if(same.tries>=5){
+        writeOutbox(list.filter(x=>x!==same));
+        showErrorToast('⚠️ Bekleyen bir kayıt sunucuya yazılamadı: '+(error.message||'bilinmeyen hata'));
+      } else writeOutbox(list);
+    }
+    return readOutbox().length===0;
+  })().finally(()=>{ outboxFlushing = null; updateOutboxPill(); });
+  return outboxFlushing;
+}
+// Set kayıtları gün ve sıra numarasıyla tutulur; bekleyen kayıt varken sırayı
+// değiştirmek o kayıtları yanlış harekete yazar.
+async function readyForStructuralEdit(){
+  if(!isOffline()){
+    if(!readOutbox().some(x=>x.kind==='set')) return true;
+    if(await flushOutbox()) return true;
+  }
+  showErrorToast('Bu değişiklik için bağlantı gerekiyor. Bağlanınca tekrar dene.');
+  return false;
+}
+async function onBackOnline(){
+  updateOutboxPill();
+  if(!currentUser) return;
+  await flushOutbox();
+  await flushNutritionDrafts();
+  const uid = activeProfile()?.id;
+  if(!uid || !staleTables.size || editMode) return;
+  if(await loadProgramForUser(uid)===false) return;
+  await loadSessionLogs(uid);
+  await loadDayOverrides(uid);
+  if(!editMode) renderAll();
+}
+window.addEventListener('online', onBackOnline);
+window.addEventListener('offline', updateOutboxPill);
+
+const sb = supabase.createClient(SUPA_URL, SUPA_KEY, {auth:{storage:offlineAwareStorage}, global:{fetch:appFetch}, db:{retry:false}});
 
 // ── ADMIN EMAIL ──
 const ADMIN_EMAIL = 'berkaysimsek1@gmail.com'; // bunu kendi emailinle değiştir!
@@ -956,6 +1163,19 @@ function dc(o) { return JSON.parse(JSON.stringify(o)); }
 // HTML özniteliğine girmeden önce buradan geçmeli.
 function escapeHtml(v) {
   return String(v ?? '').replace(/[&<>\x22\x27\x60]/g, c => '&#'+c.charCodeAt(0)+';');
+}
+// onclick="fn(${jsArg(ad)})" gibi satır içi olaylara metin geçirmek için.
+function jsArg(v) { return escapeHtml(JSON.stringify(String(v ?? ''))); }
+// JSON sütunları (program, beslenme, check-in...) şemasızdır: normalde sayı
+// olan bir alana API üzerinden HTML yazılabilir. Serbest metin alanları
+// ekranda escapeHtml'den geçer; kalan her metinden HTML'e yarayan
+// karakterler okurken atılır.
+const FREE_TEXT_KEYS = new Set(['name','note','muscle','tip','warmup','reps','day_name','tagline','biggestChallenge','improveNextWeek','coach_note','coach_target']);
+function cleanJson(v, key) {
+  if(typeof v === 'string') return FREE_TEXT_KEYS.has(key) ? v : v.replace(/[<>&\x22\x27\x60]/g, '');
+  if(Array.isArray(v)) return v.map(x => cleanJson(x, key));
+  if(v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k,x]) => [k, cleanJson(x, k)]));
+  return v;
 }
 function isAdmin() { return currentUser?.email === ADMIN_EMAIL; }
 function activeProfile() { return viewingProfile || currentProfile; }
@@ -1050,7 +1270,7 @@ async function register() {
   const {error} = await sb.auth.signUp({email, password, options:{data:{name}}});
   btn.disabled = false; btn.textContent = 'Kayıt Ol';
   if(error) showAuthErr(error.message);
-  else showAuthErr('✅ Kayıt başarılı! Antrenörün seni aktive edecek. Şimdi giriş yapabilirsin.');
+  else showAuthErr('✅ Kayıt başarılı! E-postana doğrulama bağlantısı geldiyse önce onu aç, sonra giriş yap.');
 }
 
 // Apple (iCloud hesabı) ile giriş/kayıt - OAuth tek akış, Supabase ilk
@@ -1073,7 +1293,13 @@ async function signInWithApple() {
 }
 
 async function logout() {
+  await flushPendingSetSaves();
+  await flushAllNutritionSaves();
+  await flushOutbox();
+  const waiting = readOutbox().length + pendingNutritionDrafts().length;
+  if(waiting && !confirm(`${waiting} kayıt henüz sunucuya gönderilmedi. Çıkarsan bu cihazda bekler ve aynı hesapla tekrar girince gönderilir. Yine de çıkılsın mı?`)) return;
   await sb.auth.signOut();
+  try{ await caches.delete(READ_CACHE); }catch(e){}
   window.location.reload();
 }
 
@@ -1091,20 +1317,37 @@ function showAuthUI() {
   document.getElementById('authScreen').style.display = 'block';
 }
 
+// Veri okunamadığında boş profil/program göstermek yerine: boş veri ekrana
+// gelirse bir sonraki kayıt gerçek verinin üstüne yazardı.
+function showLoadRetry(){
+  const el = document.getElementById('loadingScreen');
+  document.getElementById('mainApp').style.display = 'none';
+  document.getElementById('authScreen').style.display = 'none';
+  el.style.display = 'flex';
+  el.innerHTML = `<p style="max-width:280px;text-align:center;line-height:1.5">Verilerin yüklenemedi. Kayıtların duruyor, bağlantını kontrol edip tekrar dene.</p>
+    <button class="btn btn-acc" onclick="retryLoad()">Tekrar dene</button>`;
+}
+function retryLoad(){
+  document.getElementById('loadingScreen').innerHTML = '<div class="loading-spinner"></div><p>Yükleniyor...</p>';
+  loadProfile();
+}
 async function loadProfile() {
-  const {data} = await sb.auth.getUser();
-  if(!data?.user) { showAuthUI(); return; }
-  currentUser = data.user;
+  const {data, error: userErr} = await sb.auth.getUser();
+  if(data?.user) currentUser = data.user;
+  else if(!currentUser || !(isOffline() || isNetworkError(userErr))) { showAuthUI(); return; }
 
   // Load own profile
-  let {data: prof} = await sb.from('profiles').select('*').eq('id', currentUser.id).single();
+  let {data: prof, error: profErr} = await sb.from('profiles').select('*').eq('id', currentUser.id).single();
+  if(profErr && profErr.code!=='PGRST116'){ console.error('Profil okunamadı:', profErr); showLoadRetry(); return; }
   if(!prof) {
     // create profile if not exists
     const name = currentUser.user_metadata?.name || currentUser.email.split('@')[0];
     await sb.from('profiles').upsert({id: currentUser.id, name, role: isAdmin()?'admin':'user'});
     const {data: p2} = await sb.from('profiles').select('*').eq('id', currentUser.id).single();
     prof = p2;
+    if(!prof){ showLoadRetry(); return; }
   }
+  prof = cleanJson(prof);
   currentProfile = prof;
   viewingProfile = prof;
   await loadCustomFoodDB(currentProfile.id);
@@ -1118,15 +1361,17 @@ async function loadProfile() {
       console.error('Kullanıcı listesi yüklenemedi:', allErr);
       allProfiles = allProfiles.length ? allProfiles : [currentProfile];
     } else {
-      allProfiles = all && all.length ? all : [currentProfile];
+      allProfiles = all && all.length ? cleanJson(all) : [currentProfile];
     }
   }
 
-  await loadProgramForUser(currentProfile.id);
+  if(await loadProgramForUser(currentProfile.id)===false){ showLoadRetry(); return; }
   await loadSessionLogs(currentProfile.id);
   await loadDayOverrides(currentProfile.id);
   await loadSavedSplits(currentProfile.id);
   showMainApp();
+  updateOutboxPill();
+  flushOutbox().then(flushNutritionDrafts);
   loadExerciseGifCache(); // arka planda, bekletmeden - tablo bos/yoksa sessizce atlanir
   // If came from password reset link, show change password modal
   if(window._needsPasswordReset){
@@ -1136,9 +1381,11 @@ async function loadProfile() {
   }
 }
 
+// Okuma hatasında false döner ve programs[userId]'ye dokunmaz.
 async function loadProgramForUser(userId) {
-  const {data} = await sb.from('programs').select('program_data').eq('user_id', userId).single();
-  const raw = data?.program_data;
+  const {data, error} = await sb.from('programs').select('program_data').eq('user_id', userId).single();
+  if(error && error.code!=='PGRST116'){ console.error('Program okunamadı:', error); return false; }
+  const raw = cleanJson(data?.program_data);
   // Haftalik alternasyonu olan programlar {a:[...], b:[...]} seklinde saklanir
   // (ikisi de normal 7 gunluk dizi); duz dizi olanlar eskisi gibi tek program.
   if(raw && !Array.isArray(raw) && raw.a && raw.b){
@@ -1156,6 +1403,7 @@ async function loadProgramForUser(userId) {
     });
   });
   if(fixed) saveProgram(userId);
+  return true;
 }
 
 // ExerciseDB satirlari icin basit, normalize-isim bazli onbellek. Tablo bos/yoksa
@@ -1207,8 +1455,13 @@ function findExerciseGif(name){
 }
 
 async function loadSessionLogs(userId) {
-  const {data} = await sb.from('session_logs').select('*').eq('user_id', userId).order('logged_at', {ascending:false}).limit(50);
-  sessionCache = data || [];
+  const {data, error} = await sb.from('session_logs').select('*').eq('user_id', userId).order('logged_at', {ascending:false}).limit(50);
+  if(error) console.error('loadSessionLogs error:', error);
+  // Hata anında aynı kullanıcının eldeki listesi korunur: boşa düşmek
+  // tamamlanmış günleri "yapılmadı" gösterir ve ikinci kayda yol açar.
+  const base = data || sessionCache.filter(s=>s.user_id===userId && !isQueuedLogId(s.id));
+  const queued = readOutbox().filter(x=>x.kind==='session' && x.row.user_id===userId).map(x=>({...x.row, id:x.logId})).reverse();
+  sessionCache = [...queued, ...base];
   // Profil degisti/veri mutasyona ugradi (finishDay/undoFinish/resetWorkoutStats
   // vb. hepsi bu fonksiyonu cagirir) - gecmis haftalar icin onbellege alinmis
   // (weekSessionCacheExtra) sonuclar artik BASKA bir profile ya da ESKI bir
@@ -1228,7 +1481,8 @@ function isWorkoutSetRowStale(row, dayExercises){
   return !!(row.exercise_name && currentExName && row.exercise_name !== currentExName);
 }
 async function loadSetsForDay(userId, dayIdx, dayExercises) {
-  const {data} = await sb.from('workout_sets').select('*').eq('user_id', userId).eq('day_index', storageDayIndex(userId, dayIdx));
+  const {data, error} = await sb.from('workout_sets').select('*').eq('user_id', userId).eq('day_index', storageDayIndex(userId, dayIdx));
+  if(error) console.error('loadSetsForDay error:', error);
   // Get this week's Monday at 00:00
   const now = new Date();
   const monday = new Date(now);
@@ -1272,6 +1526,15 @@ async function loadSetsForDay(userId, dayIdx, dayExercises) {
       ? {weight: null, reps: null, note: null, done: false, done_at: null, rir: null, db_id: row.id}
       : {weight: row.weight, reps: row.reps, note: row.note, done: isDone, done_at: row.done_at, rir: row.rir, db_id: row.id, exercise_name: row.exercise_name};
   });
+  // Henüz gönderilmemiş (çevrimdışı) setler sunucudaki eski halin önüne geçer.
+  const storeDi = storageDayIndex(userId, dayIdx);
+  readOutbox().forEach(({kind,row})=>{
+    if(kind!=='set' || row.user_id!==userId || row.day_index!==storeDi || isWorkoutSetRowStale(row, dayExercises)) return;
+    const {user_id, day_index, exercise_index, set_index, ...fields} = row;
+    const k = userId+'_'+dayIdx+'_'+exercise_index+'_'+set_index;
+    const doneAt = row.done_at ? new Date(row.done_at) : null;
+    setCache[k] = {...setCache[k], ...fields, done: !!(row.done && doneAt && doneAt>=monday && doneAt<nextMonday)};
+  });
   if(staleIds.length){
     sb.from('workout_sets').update({done:false, done_at:null}).in('id', staleIds)
       .then(({error})=>{ if(error) console.error('stale set reset error:', error); });
@@ -1301,12 +1564,22 @@ async function loadNutrition(userId, date) {
   // veriyordu ve bu hata hic kontrol edilmeden sessizce bos varsayilanlara dusuluyordu -
   // "girisler kayboluyor, makrolar sifirlaniyor" sikayetinin sebebi buydu.
   const {data, error} = await sb.from('nutrition_logs').select('id,data').eq('user_id', userId).eq('date', date);
-  if(error) console.error('loadNutrition error:', error);
+  const draft = readNutritionDraft(k);
+  // Okuma hatası "boş gün" sayılmaz ve önbelleğe girmez; yoksa sonraki kayıt o
+  // günün öğünlerini siler. Dönen nesne yalnız ekranı çizmek içindir.
+  const failed = {meals:[], water:0, note:'', targets:{}, _loadFailed:true};
+  if(error && !draft){ console.error('loadNutrition error:', error); return failed; }
   const rows = data || [];
   const row = rows[rows.length-1];
   let nd;
+  if(draft){
+    nd = cleanJson(draft);
+    nd._dbId = row ? row.id : (nd._dbId || null);
+    nutCache[k] = nd;
+    return nd;
+  }
   if(row){
-    nd = row.data;
+    nd = cleanJson(row.data);
     nd._dbId = row.id;
     // Gun ilk kez yuklenirken (sayfa acilisi/sekme degisimi) tum ogunler
     // kapali baslasin - uzun besin listeleri ekrani kaplamasin. Bu sadece
@@ -1321,19 +1594,37 @@ async function loadNutrition(userId, date) {
     // (Kahvaltı/Öğle Yemeği/Atıştırmalıklar/Akşam Yemeği) hazir geliyor -
     // kullanici "+ Öğün Ekle"ye once tiklamak zorunda kalmadan dogrudan
     // ilgili ogune besin ekleyebilsin diye.
-    nd = {meals:defaultMealSlots(), water:0, note:'', targets: await lastKnownTargets(userId, date)};
+    // Önceki hedef okunamadıysa varsayılanı kaydetmek koçun hedefini ezerdi.
+    const targets = await lastKnownTargets(userId, date);
+    if(!targets) return failed;
+    nd = {meals:defaultMealSlots(), water:0, note:'', targets};
     nd._dbId = null;
   }
   nutCache[k] = nd;
   return nd;
 }
 
+// Uygulamanın her yerinde gösterilen günlük kalori hedefi: o günün kayıtlı
+// hedefi, yoksa profilden hesaplanan.
+function dailyKcalTarget(nd, p){
+  const saved = parseFloat(nd?.targets?.kcal);
+  return saved>0 ? Math.round(saved) : computeGoalCalorieTarget(p);
+}
+// Daha önce hedef kaydı olmayan kullanıcının başlangıç hedefleri.
+function starterTargets(p){
+  const prog = p?.nutrition_program;
+  if(prog?.kcal) return {kcal:prog.kcal, protein:prog.protein, carb:prog.carb, fat:prog.fat};
+  const kcal = p ? (computeGoalCalorieTarget(p) || estimateMaintenanceKcal(p)) : null;
+  if(!kcal) return {kcal:2000, protein:150, carb:200, fat:70};
+  const fat = Math.round(p.weight), protein = Math.round((p.target_weight||p.weight)*1.8);
+  return {kcal, protein, fat, carb: Math.round(Math.max(0,(kcal-protein*4-fat*9)/4))};
+}
 async function lastKnownTargets(userId, excludeDate) {
-  const fallback = {kcal:2000, protein:150, carb:200, fat:70};
+  const fallback = starterTargets([viewingProfile, currentProfile, ...allProfiles].find(x=>x?.id===userId));
   const {data, error} = await sb.from('nutrition_logs').select('data,date')
     .eq('user_id', userId).neq('date', excludeDate).order('date', {ascending:false}).limit(1);
-  if(error){ console.error('lastKnownTargets error:', error); return fallback; }
-  const t = data?.[0]?.data?.targets;
+  if(error){ console.error('lastKnownTargets error:', error); return null; }
+  const t = cleanJson(data?.[0]?.data?.targets);
   return t ? {...fallback, ...t} : fallback;
 }
 
@@ -1343,32 +1634,62 @@ let nutSaveTimer = {};
 // belli olmadan iki cagri ayni anda "var mi?" diye sorup ikisi de INSERT
 // yapabilir (mukerrer satir + veri kaybi riski) - bu yuzden saveNutrition
 // bunu dogrudan degil, debounce ile sirali cagiriyor.
+// Başarılıysa true. Başarısızsa gün cihazda taslak olarak saklanır.
 async function _persistNutrition(userId, date, k) {
   const nd = nutCache[k];
-  if(!nd) return;
-  if(nd._dbId){
-    const {error} = await sb.from('nutrition_logs').update({data: nd}).eq('id', nd._dbId);
-    if(error) console.error('saveNutrition update error:', error);
-    return;
+  if(!nd) return true;
+  let error = null;
+  try{
+    if(isOffline()) throw new Error('Failed to fetch');
+    if(!nd._dbId){
+      const {data: existing, error: findErr} = await sb.from('nutrition_logs').select('id').eq('user_id', userId).eq('date', date);
+      if(findErr) throw findErr;
+      if(existing && existing.length) nd._dbId = existing[existing.length-1].id;
+    }
+    if(nd._dbId){
+      ({error} = await sb.from('nutrition_logs').update({data: nd}).eq('id', nd._dbId));
+    } else {
+      const res = await sb.from('nutrition_logs').insert({user_id: userId, date, data: nd}).select().single();
+      error = res.error;
+      if(res.data) nd._dbId = res.data.id;
+    }
+  }catch(e){ error = e; }
+  if(!error){
+    try{ localStorage.removeItem('nutDraft_'+k); }catch(e){}
+    updateOutboxPill();
+    return true;
   }
-  const {data: existing} = await sb.from('nutrition_logs').select('id').eq('user_id', userId).eq('date', date);
-  if(existing && existing.length){
-    nd._dbId = existing[existing.length-1].id;
-    const {error} = await sb.from('nutrition_logs').update({data: nd}).eq('id', nd._dbId);
-    if(error) console.error('saveNutrition update error:', error);
-  } else {
-    const {data: inserted, error} = await sb.from('nutrition_logs').insert({user_id: userId, date, data: nd}).select().single();
-    if(error) console.error('saveNutrition insert error:', error);
-    if(inserted) nd._dbId = inserted.id;
+  console.error('saveNutrition error:', error);
+  let kept = true;
+  try{ localStorage.setItem('nutDraft_'+k, JSON.stringify(nd)); }catch(e){ kept = false; }
+  updateOutboxPill();
+  if(!isNetworkError(error)) showErrorToast('⚠️ Beslenme kaydedilemedi: '+(error.message||'bilinmeyen hata'));
+  else if(!kept) showErrorToast('⚠️ Bağlantı yok ve beslenme bu cihaza da yazılamadı.');
+  return false;
+}
+function readNutritionDraft(k){
+  try{ return JSON.parse(localStorage.getItem('nutDraft_'+k)||'null'); }catch(e){ return null; }
+}
+async function flushNutritionDrafts(){
+  if(isOffline() || !currentUser) return;
+  for(const key of pendingNutritionDrafts()){
+    const k = key.slice('nutDraft_'.length), i = k.lastIndexOf('_');
+    const userId = k.slice(0,i), date = k.slice(i+1);
+    if(userId!==currentUser.id && !isAdmin()) continue;
+    if(!nutCache[k]) nutCache[k] = cleanJson(readNutritionDraft(k));
+    if(!(await _persistNutrition(userId, date, k))) return;
   }
 }
 
 function saveNutrition(userId, date) {
   const k = `${userId}_${date}`;
-  if(!nutCache[k]) return Promise.resolve();
+  if(!nutCache[k]){
+    showErrorToast('Kaydedilmedi: bu günün verisi yüklenemedi. Bağlantını kontrol edip sayfayı yenile.');
+    return Promise.resolve(false);
+  }
   clearTimeout(nutSaveTimer[k]);
   return new Promise(resolve => {
-    nutSaveTimer[k] = setTimeout(() => { delete nutSaveTimer[k]; _persistNutrition(userId, date, k).finally(resolve); }, 500);
+    nutSaveTimer[k] = setTimeout(() => { delete nutSaveTimer[k]; _persistNutrition(userId, date, k).then(resolve); }, 500);
   });
 }
 
@@ -1378,16 +1699,25 @@ function saveNutrition(userId, date) {
 // hicbir degisiklik olmasa bile her kullanici gecisinde bos bir satir yazardi).
 async function flushNutritionSave(userId, date) {
   const k = `${userId}_${date}`;
-  if(!nutSaveTimer[k]) return;
+  if(!nutSaveTimer[k]) return readNutritionDraft(k) ? _persistNutrition(userId, date, k) : true;
   clearTimeout(nutSaveTimer[k]);
   delete nutSaveTimer[k];
-  await _persistNutrition(userId, date, k);
+  return _persistNutrition(userId, date, k);
+}
+function flushAllNutritionSaves(){
+  return Promise.all(Object.keys(nutSaveTimer).map(k=>{
+    const i = k.lastIndexOf('_');
+    return flushNutritionSave(k.slice(0,i), k.slice(i+1));
+  }));
 }
 
 async function saveNutritionNow(){
   const uid = activeProfile()?.id;
   if(!uid) return;
-  await flushNutritionSave(uid, curNutDate);
+  if(await flushNutritionSave(uid, curNutDate)===false){
+    if(isOffline()) showErrorToast('Çevrimdışısın. Kayıt bu cihazda bekliyor, bağlanınca gönderilecek.');
+    return;
+  }
   const t=document.createElement('div');
   t.style.cssText='position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid rgba(52,211,153,.35);border-radius:12px;padding:12px 20px;z-index:500;font-size:13px;color:#34d399;white-space:nowrap';
   t.textContent='💾 Kaydedildi';
@@ -1396,8 +1726,31 @@ async function saveNutritionNow(){
 }
 
 async function saveProgram(userId) {
+  if(!programs[userId]) return false;
+  // Cihazdaki kopyadan açılmış program sunucudaki yeni halin üstüne yazılmaz.
+  if(staleTables.has('programs')){
+    showErrorToast('Çevrimdışısın, program değişikliği kaydedilmedi. Bağlanınca tekrar dene.');
+    return false;
+  }
   const payload = altPrograms[userId] ? {a: programs[userId], b: altPrograms[userId]} : programs[userId];
-  await sb.from('programs').upsert({user_id: userId, program_data: payload, updated_at: new Date().toISOString()}, {onConflict: 'user_id'});
+  let error;
+  try{ ({error} = await sb.from('programs').upsert({user_id: userId, program_data: payload, updated_at: new Date().toISOString()}, {onConflict: 'user_id'})); }
+  catch(e){ error = e; }
+  if(!error) return true;
+  console.error('saveProgram error:', error);
+  showErrorToast('⚠️ Program kaydedilemedi: '+(isNetworkError(error) ? 'bağlantı yok' : (error.message||'bilinmeyen hata')));
+  return false;
+}
+// Programı bütünüyle değiştirir. Dönüşümlü B haftası verilmezse silinir, yoksa
+// çift haftalarda eski program görünmeye devam eder. Kayıt başarısızsa eskisi kalır.
+async function replaceProgram(userId, base, alt){
+  const prev = programs[userId], prevAlt = altPrograms[userId];
+  programs[userId] = base;
+  if(alt) altPrograms[userId] = alt; else delete altPrograms[userId];
+  if(await saveProgram(userId)!==false) return true;
+  programs[userId] = prev;
+  if(prevAlt) altPrograms[userId] = prevAlt; else delete altPrograms[userId];
+  return false;
 }
 
 // setCache[k]'i Supabase'e YAZAN asil islem - debounce timer'in icinden de,
@@ -1416,6 +1769,12 @@ let lastSetSaveError = null;
 // halde HER set kaydi "Could not find the 'exercise_name' column" hatasiyla
 // sessizce basarisiz olurdu - 'ts' alaninda yasanmis AYNI bug sinifi).
 let _skipExerciseNameColumn = false;
+function queueSetOffline(userId, dayIdx, exIdx, setIdx, k){
+  if(!setCache[k]) return false;
+  const {db_id, ts, ...fields} = setCache[k];
+  const row = {...fields, user_id:userId, day_index:storageDayIndex(userId, parseInt(dayIdx)), exercise_index:parseInt(exIdx), set_index:parseInt(setIdx)};
+  return enqueueOutbox({id:setOutboxId(userId, row.day_index, row.exercise_index, row.set_index), kind:'set', row});
+}
 async function performSetSave(userId, dayIdx, exIdx, setIdx, k, attempt=1) {
   try {
     const storeDi = storageDayIndex(userId, parseInt(dayIdx));
@@ -1489,8 +1848,11 @@ async function performSetSave(userId, dayIdx, exIdx, setIdx, k, attempt=1) {
     // engelledi) bunu BASARISIZLIK say - sessizce "basarili" donup veriyi
     // kaybettirmek yerine yeniden denesin/sonunda kullaniciya gorunur hata versin.
     if(!writtenRow) throw new Error('Yazim sunucuya ulasti ama hicbir satir etkilenmedi');
+    dropOutbox(setOutboxId(userId, storeDi, row.exercise_index, row.set_index));
     return true;
   } catch(e) {
+    // Bağlantı yoksa set kaybolmasın: cihazda kuyruğa alınır, kullanıcı için kaydedilmiş sayılır.
+    if((isOffline() || isNetworkError(e)) && queueSetOffline(userId, dayIdx, exIdx, setIdx, k)) return true;
     console.error(`saveSet error (deneme ${attempt}):`, e);
     if(attempt < 3){
       await new Promise(r=>setTimeout(r, 400*attempt));
@@ -1549,6 +1911,8 @@ async function saveSet(userId, dayIdx, exIdx, setIdx, fields) {
     // veri kaybolsun) gorunur ama yazmaya devam etmesini ENGELLEMEYEN
     // (alert() gibi degil) kucuk bir uyari gosteriyoruz.
     if(!ok) showErrorToast('⚠️ Ağırlık/tekrar kaydedilemedi: '+(lastSetSaveError||'bilinmeyen hata'));
+    // Tiklenmiş setin kilosu sonradan düzeltilirse geçmişteki kayıt da düzelir.
+    else if(setCache[k]?.done && userId===activeProfile()?.id && ('weight' in fields || 'reps' in fields)) syncSetHistory(userId, dayIdx, exIdx, setIdx);
   }, 600);
 }
 
@@ -1607,8 +1971,11 @@ window.addEventListener('beforeunload', () => { flushPendingSetSaves(); });
 // kaybolur. 'visibilitychange'(hidden) ve 'pagehide' arka plana gecisi
 // 'beforeunload'dan cok daha guvenilir yakaladigi icin, ikisinde de aynı
 // flush tetikleniyor.
-document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'hidden') flushPendingSetSaves(); });
-window.addEventListener('pagehide', () => { flushPendingSetSaves(); });
+document.addEventListener('visibilitychange', () => {
+  if(document.visibilityState === 'hidden'){ flushPendingSetSaves(); flushAllNutritionSaves(); }
+  else if(readOutbox().length || pendingNutritionDrafts().length) onBackOnline();
+});
+window.addEventListener('pagehide', () => { flushPendingSetSaves(); flushAllNutritionSaves(); });
 
 function showMainApp() {
   document.getElementById('loadingScreen').style.display = 'none';
@@ -1657,7 +2024,7 @@ function filterAdminUsers(query){
   list.forEach(p=>{ const n=p.name||''; nameCounts[n]=(nameCounts[n]||0)+1; });
   sugg.innerHTML = matches.map(p => {
     const dup = nameCounts[p.name||'']>1;
-    const label = (p.name||p.id.substring(0,6)) + (dup ? ` <span style="color:var(--muted);font-size:10px">#${p.id.substring(0,4)}</span>` : '');
+    const label = escapeHtml(p.name||p.id.substring(0,6)) + (dup ? ` <span style="color:var(--muted);font-size:10px">#${p.id.substring(0,4)}</span>` : '');
     return `<div onclick="selectAdminUser('${p.id}')" style="padding:9px 14px;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.05);font-size:12px;${p.id===activeProfile()?.id?'color:var(--acc);font-weight:700':'color:var(--text)'}"
       onmouseover="this.style.background='var(--acc-dim)'" onmouseout="this.style.background='none'">
       ${label}
@@ -1726,7 +2093,8 @@ async function renderPtReport(){
     const avgKcal = loggedDays ? Math.round(kcalSum/loggedDays) : 0;
     const avgProtein = loggedDays ? Math.round(proteinSum/loggedDays) : 0;
     const proteinTarget = Math.round((p.weight||0)*1.8);
-    const kcalTarget = computeGoalCalorieTarget(p);
+    const latestTargets = [...(nutRows||[])].sort((a,b)=>a.date<b.date?1:-1)[0]?.data?.targets;
+    const kcalTarget = dailyKcalTarget({targets:latestTargets}, p);
     const dir = goalDirection(p);
     const goalLabel = dir==='bulk'?'Bulk':dir==='cut'?'Cut':'Koruma';
     const workoutColor = workoutCount>=3?'#34d399':workoutCount===2?'#f7c948':'#ff5c38';
@@ -1734,19 +2102,19 @@ async function renderPtReport(){
     const kcalDiff = kcalTarget ? Math.abs(avgKcal-kcalTarget) : null;
     const kcalColor = kcalDiff===null ? 'var(--muted)' : kcalDiff<=200 ? '#34d399' : kcalDiff<=400 ? '#f7c948' : '#ff5c38';
     const avatarLetter = (p.name||'?').trim().charAt(0).toUpperCase() || '?';
-    const tagsHtml = uniqTags.map(t=>`<span style="font-size:9px;padding:3px 8px;border-radius:8px;background:rgba(52,211,153,.12);color:#34d399;border:1px solid rgba(52,211,153,.25)">${t}</span>`).join('');
+    const tagsHtml = uniqTags.map(t=>`<span style="font-size:9px;padding:3px 8px;border-radius:8px;background:rgba(52,211,153,.12);color:#34d399;border:1px solid rgba(52,211,153,.25)">${escapeHtml(t)}</span>`).join('');
     const noWorkoutWarn = workoutCount===0 ? '<div style="font-size:11px;color:#ff5c38;margin-top:6px">⚠️ Bu hafta antrenman yapılmadı</div>' : '';
     const nutWarn = loggedDays===0 ? '<div style="font-size:11px;color:#ff5c38;margin-top:4px">⚠️ beslenme kaydı yok</div>' : `<div style="font-size:10px;color:var(--muted);margin-top:4px">${loggedDays}/7 gün kaydedildi</div>`;
     const suppPillsHtml = supps.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">${supps.map(s=>{
       const takenDays = suppLogs.filter(l=>l.supplement_id===s.id && l.taken).length;
       const color = takenDays>=6?'#34d399':takenDays>=4?'#f7c948':'#ff5c38';
-      return `<span style="font-size:9px;padding:3px 8px;border-radius:8px;background:${color};color:#0c0c0c;font-weight:600">${s.name}: ${takenDays}/7</span>`;
+      return `<span style="font-size:9px;padding:3px 8px;border-radius:8px;background:${color};color:#0c0c0c;font-weight:600">${escapeHtml(s.name)}: ${takenDays}/7</span>`;
     }).join('')}</div>` : '';
     return `<div style="background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:12px">
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
-        <div style="width:34px;height:34px;border-radius:50%;background:rgba(232,93,4,.15);color:var(--acc);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;flex-shrink:0">${avatarLetter}</div>
+        <div style="width:34px;height:34px;border-radius:50%;background:rgba(232,93,4,.15);color:var(--acc);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;flex-shrink:0">${escapeHtml(avatarLetter)}</div>
         <div style="min-width:0">
-          <div style="font-size:14px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${p.name||'—'}</div>
+          <div style="font-size:14px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(p.name||'—')}</div>
           <div style="font-size:10px;color:var(--muted)">${goalLabel}${p.weight?' · '+p.weight+' kg':''}</div>
         </div>
       </div>
@@ -1778,6 +2146,10 @@ async function selectAdminUser(userId){
 async function switchViewUser(userId) {
   const p = allProfiles.find(x => x.id === userId);
   if(!p) return;
+  if(!programs[userId] && await loadProgramForUser(userId)===false){
+    showErrorToast('Bu öğrencinin programı yüklenemedi, bağlantını kontrol edip tekrar dene.');
+    return;
+  }
   // Clear previous user's cache to prevent data leak
   const prevId = viewingProfile?.id;
   if(prevId && prevId !== userId){
@@ -1790,7 +2162,6 @@ async function switchViewUser(userId) {
     Object.keys(nutCache).forEach(k => { if(k.startsWith(prevId)) delete nutCache[k]; });
   }
   viewingProfile = p;
-  if(!programs[userId]) await loadProgramForUser(userId);
   await loadSessionLogs(userId);
   await loadNutrition(userId, curNutDate);
   await loadCustomFoodDB(userId);
@@ -2079,7 +2450,7 @@ function renderDashLastWorkout(){
   const skippedTxt = skippedCount ? `<div style="font-size:10px;color:var(--warning);margin-top:4px">⚠️ ${skippedCount} set ağırlık/tekrar girilmeden atlandı</div>` : '';
   el.innerHTML = `<div onclick="showScreen('stats',navBtnFor('stats'))" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:14px 16px;cursor:pointer;box-shadow:var(--card-shadow)">
     <div style="font-size:10px;text-transform:uppercase;letter-spacing:.8px;color:var(--text-muted);margin-bottom:5px">Son Antrenman</div>
-    <div style="font-size:13px;font-weight:600">${whenTxt} · ${last.day_name||''} · ${last.sets_done||0} set · ${volTxt}${durTxt}</div>
+    <div style="font-size:13px;font-weight:600">${whenTxt} · ${escapeHtml(last.day_name||'')} · ${last.sets_done||0} set · ${volTxt}${durTxt}</div>
     ${skippedTxt}
   </div>`;
 }
@@ -2114,7 +2485,7 @@ async function renderDashPRCard(){
   if(!uid){ el.innerHTML=''; return; }
   const thisMonday = mondayOf(new Date());
   const lastMonday = new Date(thisMonday); lastMonday.setDate(lastMonday.getDate()-7);
-  const {data, error} = await sb.from('set_history').select('exercise_name,weight,logged_at').eq('user_id', uid).gte('logged_at', lastMonday.toISOString());
+  const {data, error} = await sb.from('set_history').select('exercise_name,weight,logged_at').eq('user_id', uid).gt('weight',0).gte('logged_at', lastMonday.toISOString());
   if(error || !data || !data.length){ el.innerHTML=''; return; }
   const thisWeek = {}, lastWeek = {};
   data.forEach(r=>{
@@ -2128,7 +2499,7 @@ async function renderDashPRCard(){
     .map(name=>({name, weight:thisWeek[name]}));
   if(!prs.length){ el.innerHTML=''; return; }
   const cards = prs.map(pr=>`<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;background:rgba(247,201,72,.08);border:1px solid rgba(247,201,72,.25);border-radius:var(--r-sm);padding:10px 14px">
-    <span style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">🏆 ${pr.name}</span>
+    <span style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">🏆 ${escapeHtml(pr.name)}</span>
     <span style="font-size:13px;font-weight:700;color:var(--acc4);flex-shrink:0">${pr.weight} kg</span>
   </div>`).join('');
   el.innerHTML = `<div style="font-size:11px;text-transform:uppercase;letter-spacing:.08em;font-weight:500;color:var(--text-sub);margin-bottom:10px">🏆 Bu Haftanın Rekorları</div>
@@ -2215,6 +2586,7 @@ async function renderDashWeightTrend(){
 function goToTodayWorkout(){
   curDay = new Date().getDay()===0?6:new Date().getDay()-1;
   curDayOffset = 0;
+  weekOffset = 0;
   showScreen('workout', navBtnFor('workout'));
   renderWeekGrid();
   renderDayContent(curDay);
@@ -2285,14 +2657,14 @@ async function renderDashTodayCard(){
       });
       return `<div class="bq-chalk-row" data-erased="${allDone?1:0}">
         <span class="bq-chalk-num">${gi+1}.</span>
-        <span class="bq-chalk-name">${g.name}</span>
+        <span class="bq-chalk-name">${escapeHtml(g.name)}</span>
         <span class="bq-chalk-sr">${g.sets} set</span>
         <span class="bq-chalk-check">✓</span>
       </div>`;
     }).join('');
     el.innerHTML = `<div onclick="goToTodayWorkout()" style="cursor:pointer">
       <div style="font-size:11px;text-transform:uppercase;letter-spacing:.08em;font-weight:500;color:var(--text-sub)">Bugünün Antrenmanı</div>
-      <div style="font-size:20px;font-weight:700;letter-spacing:-.02em;margin:2px 0 8px;font-family:'Inter',sans-serif">${day.name||'Antrenman'}</div>
+      <div style="font-size:20px;font-weight:700;letter-spacing:-.02em;margin:2px 0 8px;font-family:'Inter',sans-serif">${escapeHtml(day.name||'Antrenman')}</div>
       <div>${rows}</div>
     </div>`;
     // Zaten tamamlanmis satirlari BIR SONRAKI FRAME'de "erased" yapiyoruz ki
@@ -2310,7 +2682,7 @@ async function renderDashTodayCard(){
   el.innerHTML = `<div onclick="goToTodayWorkout()" style="background:rgba(232,93,4,.06);border:1px solid rgba(232,93,4,.25);border-radius:14px;padding:18px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px">
     <div style="min-width:0">
       <div style="font-size:10px;text-transform:uppercase;letter-spacing:.8px;color:var(--acc);margin-bottom:4px">Bugünün Programı</div>
-      <div style="font-family:'Inter',sans-serif;font-weight:700;font-size:22px;letter-spacing:.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${day.name||typeLabel}</div>
+      <div style="font-family:'Inter',sans-serif;font-weight:700;font-size:22px;letter-spacing:.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(day.name||typeLabel)}</div>
       <div style="font-size:12px;color:var(--muted);margin-top:2px">${isRest?'Bugün dinlenme günü 😴':`${typeLabel} · ${exCount} egzersiz`}</div>
     </div>
     <div style="font-size:30px;flex-shrink:0">${isRest?'😴':'🏋️'}</div>
@@ -2360,6 +2732,7 @@ async function renderDashCalCard(){
   if(!uid){ el.innerHTML=''; return; }
   await syncAutoWorkoutKcal(uid);
   const nd = await loadNutrition(uid, todayStr());
+  if(nd._loadFailed){ el.innerHTML='<div class="empty-state">Bugünün beslenme kaydı yüklenemedi.<br><button class="btn btn-outline btn-sm" style="margin-top:10px" onclick="renderDashboard()">Tekrar dene</button></div>'; return; }
   let alinan = 0, proteinAlinan = 0;
   nd.meals?.forEach(m=>m.foods?.forEach(f=>{alinan+=parseFloat(f.kcal||0);proteinAlinan+=parseFloat(f.protein||0);}));
   alinan = Math.round(alinan);
@@ -2371,11 +2744,11 @@ async function renderDashCalCard(){
   // yesil, %60-80 sari, alti kirmizi.
   const proteinBarColor = proteinTarget<=0 ? 'var(--text-muted)' : proteinRatio>=0.8 ? '#34d399' : proteinRatio>=0.6 ? '#f7c948' : '#ff5c38';
   const proteinPct = proteinTarget>0 ? Math.min(proteinRatio*100,100) : 0;
-  // Hedef kalori SADECE TDEE'den hesaplanir (computeGoalCalorieTarget) -
+  // Hedef, Beslenme ekranindaki gunluk hedefin aynisidir (dailyKcalTarget) -
   // aktivite eklenince DEGISMEZ. Kart artik "Yakılan"/"Net" degil, dogrudan
   // "Kalan" (Hedef - Alınan) gosteriyor - aktiviteler bu hesaba KARISMIYOR,
   // sadece bilgi amacli "+ Aktivite Ekle" ile loglanabiliyor.
-  const target = computeGoalCalorieTarget(p);
+  const target = dailyKcalTarget(nd, p);
   const kalan = target!==null ? Math.round(target - alinan) : null;
   const dir = goalDirection(p);
   let color = 'var(--muted)', caption = '';
@@ -2732,8 +3105,8 @@ function renderWeekGrid() {
     const isToday = localDateStr(dayDate) === todayStr();
     if(isToday){dc+=' today-d';if(!isDone)lbl=(day.type==='rest'?'Rest':shortName)}
     const dayLabel = editMode && canEdit()
-      ? `<input class="wday-edit-inp" value="${day.name||''}" onclick="event.stopPropagation()" onchange="changeDayNameOnly(${pi},this.value)" style="background:rgba(232,93,4,.1);border:1px solid rgba(232,93,4,.3);border-radius:4px;padding:1px 3px;font-size:8px;color:var(--acc);width:52px;outline:none;text-align:center">`
-      : `<div class="wday-lbl">${lbl}</div>`;
+      ? `<input class="wday-edit-inp" value="${escapeHtml(day.name||'')}" onclick="event.stopPropagation()" onchange="changeDayNameOnly(${pi},this.value)" style="background:rgba(232,93,4,.1);border:1px solid rgba(232,93,4,.3);border-radius:4px;padding:1px 3px;font-size:8px;color:var(--acc);width:52px;outline:none;text-align:center">`
+      : `<div class="wday-lbl">${escapeHtml(lbl)}</div>`;
     const dateStr = dayDate.getDate() + ' ' + ['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'][dayDate.getMonth()];
     const isSelected = pi === curDay;
     const boxStyle = isDone
@@ -2804,10 +3177,10 @@ function showProgramDayPicker(){
   modal.id='extraWorkoutModal';
   modal.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.95);z-index:9000;overflow-y:auto;padding:24px 16px 40px';
   const rows = days.length ? days.map(({day,di})=>{
-    const exList = day.exercises.map(ex=>'<div style="font-size:11px;color:var(--text-sub);padding:2px 0">• '+(ex.sets||'?')+' x '+ex.name+'</div>').join('');
+    const exList = day.exercises.map(ex=>'<div style="font-size:11px;color:var(--text-sub);padding:2px 0">• '+(ex.sets||'?')+' x '+escapeHtml(ex.name)+'</div>').join('');
     return `<div style="background:var(--surface);border:2px solid var(--border);border-radius:14px;padding:16px;margin-bottom:12px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
-        <div><div style="font-family:'Inter',sans-serif;font-weight:700;font-size:16px">${day.name||('Gün '+(di+1))}</div><div style="font-size:11px;color:var(--text-muted)">${day.exercises.length} egzersiz</div></div>
+        <div><div style="font-family:'Inter',sans-serif;font-weight:700;font-size:16px">${escapeHtml(day.name||('Gün '+(di+1)))}</div><div style="font-size:11px;color:var(--text-muted)">${day.exercises.length} egzersiz</div></div>
         <div style="display:flex;gap:8px;flex-shrink:0">
           <button onclick="const d=document.getElementById('pdPrev${di}');d.style.display=d.style.display==='block'?'none':'block'" style="padding:8px 12px;border-radius:8px;border:1px solid var(--border-strong);background:none;color:var(--text-sub);cursor:pointer;font-size:11px">👁 Önizle</button>
           <button onclick="startProgramDay(${di})" style="padding:8px 14px;border-radius:8px;border:none;background:var(--acc);color:#0c0c0c;cursor:pointer;font-size:11px;font-weight:700">▶ Başlat</button>
@@ -2830,6 +3203,8 @@ function showProgramDayPicker(){
 function startProgramDay(di){
   closeExtraWorkoutModal();
   curDay=di;
+  curDayOffset=0;
+  weekOffset=0;
   persistCurDay();
   showScreen('workout', navBtnFor('workout'));
   renderWeekGrid();
@@ -2988,7 +3363,7 @@ function renderCircuitPlayer(){
     const mv = st.moves[st.moveIdx];
     modal.innerHTML = `<div style="max-width:380px;width:100%">
       <div style="font-size:12px;color:var(--muted);margin-bottom:6px">Round ${st.round} / ${st.totalRounds} · Hareket ${st.moveIdx+1} / ${st.moves.length}</div>
-      <div style="font-family:'Inter',sans-serif;font-weight:700;font-size:30px;letter-spacing:.5px;margin-bottom:6px">${mv.name}</div>
+      <div style="font-family:'Inter',sans-serif;font-weight:700;font-size:30px;letter-spacing:.5px;margin-bottom:6px">${escapeHtml(mv.name)}</div>
       <div style="font-size:16px;color:var(--acc);margin-bottom:30px">${mv.target}</div>
       <button onclick="completeCircuitMove()" class="btn btn-acc" style="width:100%;padding:18px;font-size:16px;margin-bottom:14px">✓ Tamamlandı</button>
       <button onclick="stopExtraWorkoutPlayer()" style="padding:10px 20px;border-radius:10px;border:1px solid rgba(255,92,56,.3);background:none;color:#ff5c38;font-size:12px;cursor:pointer">✕ Bitir</button>
@@ -3048,7 +3423,7 @@ function renderCindyPlayer(){
   modal.innerHTML=`<div style="max-width:380px;width:100%">
     <div style="font-family:'Inter',sans-serif;font-weight:700;font-size:70px;color:var(--acc);margin-bottom:6px">${m}:${s.toString().padStart(2,'0')}</div>
     <div style="font-size:13px;color:var(--muted);margin-bottom:20px">Round ${st.round}</div>
-    <div style="font-family:'Inter',sans-serif;font-weight:700;font-size:28px;letter-spacing:.5px;margin-bottom:28px">${mv.reps} ${mv.name}</div>
+    <div style="font-family:'Inter',sans-serif;font-weight:700;font-size:28px;letter-spacing:.5px;margin-bottom:28px">${escapeHtml(mv.reps)} ${escapeHtml(mv.name)}</div>
     <button onclick="completeCindyMove()" class="btn btn-acc" style="width:100%;padding:18px;font-size:16px;margin-bottom:14px">✓</button>
     <button onclick="stopExtraWorkoutPlayer()" style="padding:10px 20px;border-radius:10px;border:1px solid rgba(255,92,56,.3);background:none;color:#ff5c38;font-size:12px;cursor:pointer">✕ Bitir</button>
   </div>`;
@@ -3206,9 +3581,9 @@ function showExtraWorkoutSummary(name, setsDone, durationSec){
   const durTxt = durationSec!=null ? fmtDuration(Math.round(durationSec)) : '—';
   modal.innerHTML=`<div style="max-width:360px;width:100%;background:var(--surface);border:1px solid rgba(232,93,4,.25);border-radius:16px;padding:28px 20px">
     <div style="font-size:36px;margin-bottom:10px">🏁</div>
-    <h2 style="font-family:'Inter',sans-serif;font-weight:700;font-size:22px;letter-spacing:.5px;margin-bottom:6px">${name}</h2>
+    <h2 style="font-family:'Inter',sans-serif;font-weight:700;font-size:22px;letter-spacing:.5px;margin-bottom:6px">${escapeHtml(name)}</h2>
     <p style="font-size:12px;color:var(--muted);margin-bottom:20px">⏱ ${durTxt} · ${setsDone} hareket tamamlandı</p>
-    <button class="btn btn-acc" style="width:100%" onclick="saveExtraWorkout(${JSON.stringify(name)},${setsDone})">Kaydet</button>
+    <button class="btn btn-acc" style="width:100%" onclick="saveExtraWorkout(${jsArg(name)},${setsDone})">Kaydet</button>
     <button onclick="closeExtraWorkoutModal()" style="margin-top:10px;background:none;border:none;color:var(--muted);font-size:12px;cursor:pointer">Kaydetmeden kapat</button>
   </div>`;
   document.body.appendChild(modal);
@@ -3236,7 +3611,7 @@ async function deleteExtraWorkoutLog(id, di){
   if(!confirm('Bu ekstra antrenman kaydı silinsin mi?')) return;
   const uid = activeProfile()?.id;
   if(!uid) return;
-  const {error} = await sb.from('session_logs').delete().eq('id', id);
+  const {error} = await deleteSessionLog(id);
   if(error){ alert('Silinemedi: '+error.message); return; }
   await loadSessionLogs(uid);
   renderWeekGrid();
@@ -3266,7 +3641,7 @@ async function renderProfile(p) {
 // verisini kullaniyor - tekrar hesaplamamak icin ortak fonksiyon.
 async function computeHeaderStats(p){
   const macros = await avgMacrosAllTime(p.id);
-  const goalKcal = computeGoalCalorieTarget(p);
+  const goalKcal = dailyKcalTarget(await loadNutrition(p.id, todayStr()), p);
   return { weight: p.weight||null, targetWeight: p.target_weight||null, avgKcal: macros.kcal, goalKcal };
 }
 
@@ -3310,6 +3685,22 @@ function estimateMaintenanceKcal(p){
 // (kullanicinin "0 carb neden?" sorusunun kok sebebi). Kilo verirken
 // genel kabul goren, profesyonel gozetim olmadan altina inilmemesi
 // onerilen bir taban (kadin icin 1200, erkek icin 1500 kcal) uygulaniyor.
+const MIN_SAFE_BMI = 18.5;
+function bmiOf(kg, cm){ return kg>0 && cm>0 ? kg/((cm/100)**2) : null; }
+function minHealthyWeight(cm){ return cm>0 ? Math.ceil(MIN_SAFE_BMI*(cm/100)**2*10)/10 : null; }
+// Otomatik kalori açığı verilebilir mi? Verilemezse sebebini açıklayan metni döner.
+function deficitBlock(p, targetWeight){
+  if(!p) return null;
+  if(p.age>0 && p.age<18) return {reason:'age', text:'18 yaşından küçükler için otomatik kalori açığı hesaplanmaz; hedefin koruma kalorin olarak ayarlandı. Kilo vermek istiyorsan bir doktor ya da diyetisyenle görüş.'};
+  const bmi = bmiOf(p.weight, p.height);
+  if(bmi!==null && bmi<MIN_SAFE_BMI) return {reason:'underweight', text:'Kilon boyuna göre sağlıklı aralığın altında. Otomatik kalori açığı hesaplanmaz; hedefin koruma kalorin olarak ayarlandı. Bir doktor ya da diyetisyenle görüşmeni öneririz.'};
+  const targetBmi = bmiOf(targetWeight, p.height);
+  if(targetBmi!==null && targetBmi<MIN_SAFE_BMI) return {reason:'target', text:`Hedef kilon boyuna göre sağlıklı aralığın altında (en az ${minHealthyWeight(p.height)} kg). Hedefini yükseltene kadar kalori açığı uygulanmaz.`};
+  return null;
+}
+function deficitNoteHtml(block){
+  return block ? `<div style="font-size:11.5px;line-height:1.5;color:var(--text);background:rgba(234,179,8,.12);border:1px solid rgba(234,179,8,.35);border-radius:10px;padding:10px 12px;margin:10px 0;text-align:left">⚠️ ${escapeHtml(block.text)}</div>` : '';
+}
 function computeGoalCalorieTarget(p){
   const maint = estimateMaintenanceKcal(p);
   if(maint===null || !p.weight || !p.target_weight) return null;
@@ -3317,6 +3708,7 @@ function computeGoalCalorieTarget(p){
   if(Math.abs(diff) < 0.5) return maint;
   const dailyAdj = 550; // ~0.5 kg/hafta yag degisimi icin gereken gunluk kalori farki
   if(diff < 0){
+    if(deficitBlock(p, p.target_weight)) return maint;
     const floor = p.gender==='female' ? 1200 : 1500;
     return Math.max(maint - dailyAdj, floor);
   }
@@ -3376,8 +3768,9 @@ function computeNutritionProgram(p, choices){
 
   const targetWeight = (choices.targetWeight!=null && !isNaN(choices.targetWeight)) ? choices.targetWeight : p.weight;
   const diffKg = targetWeight - p.weight;
+  const safety = diffKg < 0 ? deficitBlock(p, targetWeight) : null;
   // Fark cok kucukse (<0.1kg) yon/hiz anlamli degil - dogrudan koruma.
-  const isMaintain = Math.abs(diffKg) < 0.1;
+  const isMaintain = Math.abs(diffKg) < 0.1 || !!safety;
   const direction = isMaintain ? 'maintain' : (diffKg < 0 ? 'cut' : 'bulk');
 
   const goalRate = NUTRITION_GOAL_RATES[choices.goalRateId] || NUTRITION_GOAL_RATES.standard;
@@ -3416,7 +3809,7 @@ function computeNutritionProgram(p, choices){
     totalWeeks: totalWeeks!==null ? Math.round(totalWeeks*10)/10 : null,
     estEndDate,
     bmr: Math.round(bmr), tdee: Math.round(tdee),
-    floorApplied, floorKcal,
+    floorApplied, floorKcal, safety,
   };
 }
 
@@ -3617,12 +4010,13 @@ function recomputeAdaptiveMacros(kcal, weight, dietTypeId, proteinPrefId){
 function computeAdaptiveTargetUpdate(profile, adaptiveResult, prevTargetKcal, priorConsecutiveMismatches){
   if(!profile || !adaptiveResult || adaptiveResult.status!=='ok') return null;
   const prog = profile.nutrition_program || {};
-  const direction = prog.direction || 'maintain';
+  const trendWeight = adaptiveResult.trendWeight;
+  const safety = prog.direction==='cut' ? deficitBlock({...profile, weight:trendWeight}, prog.targetWeight || profile.target_weight) : null;
+  const direction = safety ? 'maintain' : (prog.direction || 'maintain');
   const goalRate = NUTRITION_GOAL_RATES[prog.goalRateId] || NUTRITION_GOAL_RATES.standard;
   const dietTypeId = prog.dietTypeId || 'balanced';
   const proteinPrefId = prog.proteinPrefId || 'moderate';
   const calorieFloorId = prog.calorieFloorId || 'standard';
-  const trendWeight = adaptiveResult.trendWeight;
 
   const weeklyChangeKg = direction==='maintain' ? 0 : trendWeight*(goalRate.pctBW/100);
   const sign = direction==='cut' ? 1 : direction==='bulk' ? -1 : 0;
@@ -3632,6 +4026,8 @@ function computeAdaptiveTargetUpdate(profile, adaptiveResult, prevTargetKcal, pr
   if(prevTargetKcal>0){
     newTarget = Math.max(prevTargetKcal-ADAPTIVE_WEEKLY_CAP_KCAL, Math.min(prevTargetKcal+ADAPTIVE_WEEKLY_CAP_KCAL, newTarget));
   }
+  // Açık verilmemesi gereken kişide hedef, haftalık sınırı beklemeden korumaya çıkar.
+  if(safety) newTarget = Math.max(newTarget, adaptiveResult.adaptiveTDEE, adaptiveResult.formulaTDEE||0);
   const floorCfg = NUTRITION_CALORIE_FLOORS[calorieFloorId] || NUTRITION_CALORIE_FLOORS.standard;
   const floorKcal = profile.gender==='female' ? floorCfg.female : floorCfg.male;
   newTarget = Math.max(Math.round(newTarget), floorKcal);
@@ -3652,7 +4048,7 @@ function computeAdaptiveTargetUpdate(profile, adaptiveResult, prevTargetKcal, pr
     protein: macros.protein, fat: macros.fat, carb: macros.carb,
     formulaTDEE: adaptiveResult.formulaTDEE, measuredTDEE: adaptiveResult.measuredTDEE,
     adaptiveTDEE: adaptiveResult.adaptiveTDEE, confidence: adaptiveResult.confidence,
-    trendKgPerWeek: adaptiveResult.trendKgPerWeek, trendMismatch, warning,
+    trendKgPerWeek: adaptiveResult.trendKgPerWeek, trendMismatch, warning, safety,
   };
 }
 
@@ -3673,9 +4069,9 @@ function reportTDEE(p){
   const actMap = {sedentary:1.2, light:1.375, moderate:1.55, active:1.725};
   return Math.round(bmr * (actMap[p.activity] || 1.4));
 }
-function reportCalorieGoal(goalId, tdee){
+function reportCalorieGoal(goalId, tdee, p){
   if(tdee===null) return null;
-  if(goalId==='weight_loss') return tdee - 500;
+  if(goalId==='weight_loss') return deficitBlock(p, p?.target_weight) ? tdee : tdee - 500;
   if(goalId==='muscle_gain') return tdee + 200;
   return tdee; // recomp ve diger hedefler: korunum (TDEE)
 }
@@ -3727,6 +4123,17 @@ function reportSheetName(name, usedNames){
   return candidate;
 }
 
+// 880 KB'lık kütüphane yalnız rapor indirilirken yüklenir.
+function loadXlsx(){
+  if(typeof XLSX!=='undefined') return Promise.resolve();
+  return new Promise((ok,fail)=>{
+    const el = document.createElement('script');
+    el.src = 'vendor/xlsx-0.18.5.js';
+    el.onload = ok;
+    el.onerror = ()=>{ el.remove(); fail(new Error('Rapor kütüphanesi yüklenemedi, bağlantını kontrol et')); };
+    document.head.appendChild(el);
+  });
+}
 async function exportAllUsersExcel(){
   const btn = document.getElementById('adminReportBtn');
   if(btn){ btn.disabled = true; btn.textContent = '⏳ Hazırlanıyor...'; }
@@ -3744,6 +4151,7 @@ async function exportAllUsersExcel(){
       progByUser[row.user_id] = days;
     });
 
+    await loadXlsx();
     const wb = XLSX.utils.book_new();
     const summaryRows = [];
     const usedSheetNames = new Set(['Özet']);
@@ -3752,7 +4160,7 @@ async function exportAllUsersExcel(){
       const goalId = p.mainGoal || p.goal || '';
       const tdee = reportTDEE(p);
       const bmr = reportBMR(p);
-      const kcal = reportCalorieGoal(goalId, tdee);
+      const kcal = reportCalorieGoal(goalId, tdee, p);
       const protein = reportProtein(p, goalId);
       const fat = reportFat(p);
       const carb = reportCarb(kcal, protein, fat);
@@ -3899,7 +4307,7 @@ async function renderDayContent(di, skipFetch) {
     // yanlislikla kaydedilmis bir seansi geri almak icin.
     const extraLog = findExtraWorkoutLogForDay(di);
     const extraHtml = extraLog ? `<div style="margin:16px auto 0;background:var(--surface2);border:1px solid rgba(56,182,255,.3);border-radius:12px;padding:14px;max-width:280px;text-align:left">
-      <div style="font-size:12px;color:var(--acc3);font-weight:700;margin-bottom:4px">✓ ${extraLog.day_name}</div>
+      <div style="font-size:12px;color:var(--acc3);font-weight:700;margin-bottom:4px">✓ ${escapeHtml(extraLog.day_name)}</div>
       <div style="font-size:11px;color:var(--muted);margin-bottom:10px">${extraLog.sets_done||0} hareket tamamlandı</div>
       <button onclick="deleteExtraWorkoutLog('${extraLog.id}',${di})" style="width:100%;padding:8px;border-radius:8px;border:1px solid rgba(255,92,56,.3);background:none;color:#ff5c38;font-size:11px;cursor:pointer">🗑 Sil</button>
     </div>` : '';
@@ -3922,7 +4330,7 @@ async function renderDayContent(di, skipFetch) {
 
   let html = `<div class="day-head-row">
     <div class="day-head-left">
-      <input class="day-head-title" value="${day.name}" ${canEditHere?'':'readonly'} onchange="prog[${di}].name=this.value;saveProgram(activeProfile().id);renderWeekGrid()">
+      <input class="day-head-title" value="${escapeHtml(day.name)}" ${canEditHere?'':'readonly'} onchange="prog[${di}].name=this.value;saveProgram(activeProfile().id);renderWeekGrid()">
       ${editMode&&canEditHere?'<select style="background:var(--surface2);border:1px solid rgba(232,93,4,.3);border-radius:6px;padding:4px 8px;color:var(--acc);font-size:11px;outline:none;cursor:pointer" onchange="changeDay('+di+',this.value)"><option value="Pazartesi"'+(day.day==='Pazartesi'?' selected':'')+'>Pazartesi</option><option value="Salı"'+(day.day==='Salı'?' selected':'')+'>Salı</option><option value="Çarşamba"'+(day.day==='Çarşamba'?' selected':'')+'>Çarşamba</option><option value="Perşembe"'+(day.day==='Perşembe'?' selected':'')+'>Perşembe</option><option value="Cuma"'+(day.day==='Cuma'?' selected':'')+'>Cuma</option><option value="Cumartesi"'+(day.day==='Cumartesi'?' selected':'')+'>Cumartesi</option><option value="Pazar"'+(day.day==='Pazar'?' selected':'')+'>Pazar</option></select>':''}
       ${overrideBadge}
     </div>
@@ -3944,7 +4352,7 @@ async function renderDayContent(di, skipFetch) {
   }
 
   if(day.warmup!==null||(editMode&&canEditHere)) {
-    html += `<div class="warmup-row">🔥 <input value="${day.warmup||''}" placeholder="Isınma ekle..." ${canEditHere&&editMode?'':'readonly'} style="${!(canEditHere&&editMode)?'pointer-events:none':''}" onchange="prog[${di}].warmup=this.value;saveProgram(activeProfile().id)"></div>`;
+    html += `<div class="warmup-row">🔥 <input value="${escapeHtml(day.warmup||'')}" placeholder="Isınma ekle..." ${canEditHere&&editMode?'':'readonly'} style="${!(canEditHere&&editMode)?'pointer-events:none':''}" onchange="prog[${di}].warmup=this.value;saveProgram(activeProfile().id)"></div>`;
   }
 
   html += '<div id="exList"></div>';
@@ -4002,7 +4410,7 @@ async function loadDayOverrides(userId){
   const {data, error} = await sb.from('day_overrides').select('*').eq('user_id', userId).in('date', dates);
   if(error){ console.warn('loadDayOverrides error (scripts/day-overrides-table.sql çalıştırılmamış olabilir):', error); return; }
   dates.forEach(d=>{ delete dayOverrideCache[d]; });
-  (data||[]).forEach(row=>{ dayOverrideCache[row.date] = row; });
+  (data||[]).forEach(row=>{ dayOverrideCache[row.date] = cleanJson(row); });
 }
 function getDayOverride(di){
   return dayOverrideCache[localDateStr(dateForDayIndex(di))] || null;
@@ -4169,8 +4577,8 @@ function filterDayOverrideEx(i, query){
   window._doexMatches = matches;
   sugg.style.display='block';
   sugg.innerHTML = matches.map((e,mi)=>`<div onclick="selectDayOverrideEx(${i},${mi})" style="padding:10px 14px;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.05)" onmouseover="this.style.background='rgba(232,93,4,.06)'" onmouseout="this.style.background='none'">
-    <div style="font-size:12px;font-weight:500;color:var(--text)">${e.name}</div>
-    <div style="font-size:10px;color:var(--text-muted);margin-top:2px">${e.muscle}</div>
+    <div style="font-size:12px;font-weight:500;color:var(--text)">${escapeHtml(e.name)}</div>
+    <div style="font-size:10px;color:var(--text-muted);margin-top:2px">${escapeHtml(e.muscle)}</div>
   </div>`).join('');
 }
 function selectDayOverrideEx(i, mi){
@@ -4201,11 +4609,11 @@ function renderDayOverrideModal(){
       <label style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px">Egzersizler</label>
       ${st.exercises.map((ex,i)=>`<div style="display:flex;gap:6px;margin-top:8px;align-items:center">
         <div style="position:relative;flex:2">
-          <input id="doex-name-${i}" value="${ex.name}" placeholder="Egzersiz ara..." oninput="filterDayOverrideEx(${i},this.value)" onfocus="this.select();filterDayOverrideEx(${i},this.value)" onblur="setTimeout(()=>{const s=document.getElementById('doexSugg-${i}');if(s)s.style.display='none';},200)" onchange="updateDayOverrideEx(${i},'name',this.value)" autocomplete="off" style="width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px;color:var(--text);font-size:12px">
+          <input id="doex-name-${i}" value="${escapeHtml(ex.name)}" placeholder="Egzersiz ara..." oninput="filterDayOverrideEx(${i},this.value)" onfocus="this.select();filterDayOverrideEx(${i},this.value)" onblur="setTimeout(()=>{const s=document.getElementById('doexSugg-${i}');if(s)s.style.display='none';},200)" onchange="updateDayOverrideEx(${i},'name',this.value)" autocomplete="off" style="width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px;color:var(--text);font-size:12px">
           <div id="doexSugg-${i}" style="display:none;position:absolute;top:100%;left:0;right:0;background:var(--surface2);border:1px solid rgba(232,93,4,.2);border-radius:8px;max-height:200px;overflow-y:auto;z-index:100;margin-top:4px"></div>
         </div>
         <input type="number" min="1" value="${ex.sets}" onchange="updateDayOverrideEx(${i},'sets',this.value)" style="width:48px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px;color:var(--text);font-size:12px;text-align:center">
-        <input value="${ex.reps}" placeholder="reps" onchange="updateDayOverrideEx(${i},'reps',this.value)" style="width:56px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px;color:var(--text);font-size:12px;text-align:center">
+        <input value="${escapeHtml(ex.reps)}" placeholder="reps" onchange="updateDayOverrideEx(${i},'reps',this.value)" style="width:56px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px;color:var(--text);font-size:12px;text-align:center">
         <button onclick="delDayOverrideEx(${i})" style="background:none;border:none;color:#ff5c38;font-size:16px;cursor:pointer">✕</button>
       </div>`).join('')}
       <button onclick="addDayOverrideEx()" style="margin-top:10px;width:100%;padding:9px;border-radius:8px;border:1px dashed var(--border-strong);background:none;color:var(--muted);font-size:12px;cursor:pointer">+ Egzersiz Ekle</button>
@@ -4222,8 +4630,8 @@ function renderDayOverrideModal(){
       <input type="number" value="${Math.round(st.amrap.timeCapSec/60)}" onchange="_dayOverrideEdit.amrap.timeCapSec=(parseInt(this.value)||20)*60" style="width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px;color:var(--text);font-size:12px;margin-top:4px;margin-bottom:12px">
       <label style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px">Hareketler</label>
       ${st.amrap.exercises.map((ex,i)=>`<div style="display:flex;gap:6px;margin-top:8px;align-items:center">
-        <input value="${ex.name}" placeholder="Hareket adı" onchange="updateDayOverrideAmrapEx(${i},'name',this.value)" style="flex:2;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px;color:var(--text);font-size:12px">
-        <input type="number" min="1" value="${ex.reps}" onchange="updateDayOverrideAmrapEx(${i},'reps',this.value)" style="width:56px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px;color:var(--text);font-size:12px;text-align:center">
+        <input value="${escapeHtml(ex.name)}" placeholder="Hareket adı" onchange="updateDayOverrideAmrapEx(${i},'name',this.value)" style="flex:2;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px;color:var(--text);font-size:12px">
+        <input type="number" min="1" value="${escapeHtml(ex.reps)}" onchange="updateDayOverrideAmrapEx(${i},'reps',this.value)" style="width:56px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px;color:var(--text);font-size:12px;text-align:center">
         <button onclick="delDayOverrideAmrapEx(${i})" style="background:none;border:none;color:#ff5c38;font-size:16px;cursor:pointer">✕</button>
       </div>`).join('')}
       <button onclick="addDayOverrideAmrapEx()" style="margin-top:10px;width:100%;padding:9px;border-radius:8px;border:1px dashed var(--border-strong);background:none;color:var(--muted);font-size:12px;cursor:pointer">+ Hareket Ekle</button>
@@ -4236,7 +4644,7 @@ function renderDayOverrideModal(){
     </div>
     <div style="display:flex;gap:8px;margin-bottom:14px">${typeHtml}</div>
     <label style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px">Gün Adı</label>
-    <input value="${st.name}" placeholder="ör. Cindy, GB, Dinlenme" onchange="setDayOverrideName(this.value)" style="width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-size:13px;margin-top:4px">
+    <input value="${escapeHtml(st.name)}" placeholder="ör. Cindy, GB, Dinlenme" onchange="setDayOverrideName(this.value)" style="width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-size:13px;margin-top:4px">
     <label style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-top:14px;display:block">🔀 Bu Günü Taşı</label>
     <select onchange="setDayOverrideMoveTarget(parseInt(this.value))" style="width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-size:13px;margin-top:4px">
       ${CUSTOM_SPLIT_WEEK_DAYS.map((d,i)=>`<option value="${i}" ${i===st.moveToDi?'selected':''}>${d}${i===st.di?' (bugün burada)':''} · ${localDateStr(dateForDayIndex(i)).split('-').reverse().slice(0,2).join('.')}</option>`).join('')}
@@ -4272,7 +4680,7 @@ function _spliceMovePermutation(srcDi, destDi){
 async function moveDayDataTo(srcDi, destDi, movedDayData){
   if(destDi===srcDi || destDi<0 || destDi>6) return true;
   const uid = activeProfile()?.id;
-  if(!uid) return false;
+  if(!uid || !(await readyForStructuralEdit())) return false;
   const prog = activeProgram();
   const week = Array.from({length:7}, (_,i) => i===srcDi ? dc(movedDayData) : dc((getDayOverride(i)||{}).day_data || prog[i]));
   const [item] = week.splice(srcDi,1);
@@ -4341,8 +4749,8 @@ function showSyncExerciseEditModal(days, onConfirm){
   const modal = document.createElement('div');
   modal.id = 'syncExEditModal';
   modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;z-index:9200;padding:16px';
-  const opts = days.map(d=>`<label style="display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid rgba(255,255,255,.06);font-size:13px;cursor:pointer"><input type="checkbox" value="${d.di}" checked style="width:16px;height:16px;flex-shrink:0"> <span>${d.day} · ${d.name}</span></label>`).join('');
-  modal.innerHTML = `<div style="background:#141414;border:1px solid rgba(232,93,4,.25);border-radius:16px;padding:20px;max-width:360px;width:100%;max-height:80vh;overflow-y:auto">
+  const opts = days.map(d=>`<label style="display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid rgba(255,255,255,.06);font-size:13px;cursor:pointer"><input type="checkbox" value="${d.di}" checked style="width:16px;height:16px;flex-shrink:0"> <span>${d.day} · ${escapeHtml(d.name)}</span></label>`).join('');
+  modal.innerHTML = `<div style="background:var(--surface);border:1px solid rgba(232,93,4,.25);border-radius:16px;padding:20px;max-width:360px;width:100%;max-height:80vh;overflow-y:auto">
     <h3 style="font-size:15px;font-weight:700;margin-bottom:6px">Bu değişiklik başka günlere de uygulansın mı?</h3>
     <p style="font-size:11px;color:var(--muted);margin-bottom:4px">Aynı hareket bu günlerde de var. Hangilerinde güncellensin?</p>
     <div id="syncExEditList">${opts}</div>
@@ -4450,12 +4858,12 @@ function buildExCard(ex, di, ei, prevSets, isOverride) {
     // ile onceden cekildi) - hem bosken placeholder yerine gecsin, hem de
     // ayri bir "Önceki:" satiriyla her zaman gorunur kalsin.
     const prev = prevSets && prevSets[s];
-    const prevWeightTxt = prev ? String(prev.weight) : '';
-    const prevHintHtml = prev ? `<div class="prev-hint" style="grid-column:2/4;font-size:10px;color:var(--text-muted);margin-top:-2px">Önceki: ${prev.weight}kg${prev.reps?` × ${prev.reps}`:''}</div>` : '';
+    const prevWeightTxt = prev && parseFloat(prev.weight) ? String(prev.weight) : '';
+    const prevHintHtml = prev ? `<div class="prev-hint" style="grid-column:2/4;font-size:10px;color:var(--text-muted);margin-top:-2px">Önceki: ${parseFloat(prev.weight)?prev.weight+'kg':'kilosuz'}${prev.reps?` × ${escapeHtml(prev.reps)}`:''}</div>` : '';
     setRows += `<div class="set-row${isDone?' sdone':''}${isWarmup?' warmup-row':''}" id="sr_${k}">
       <div class="snum">${s+1}${rirBadgeHtml}</div>
       <input class="sinput" type="text" inputmode="decimal" placeholder="${sd.weight||prevWeightTxt||'kg'}" value="${sd.weight||''}" id="sw_${k}" oninput="qSave('${uid}',${di},${ei},${s},'weight',this.value)">
-      <input class="sinput" type="text" inputmode="numeric" pattern="[0-9]*" placeholder="${sd.reps||(prev?prev.reps:'')||repTarget}" value="${sd.reps||''}" id="sr2_${k}" oninput="qSave('${uid}',${di},${ei},${s},'reps',this.value)">
+      <input class="sinput" type="text" inputmode="numeric" pattern="[0-9]*" placeholder="${escapeHtml(sd.reps||(prev?prev.reps:'')||repTarget)}" value="${escapeHtml(sd.reps||'')}" id="sr2_${k}" oninput="qSave('${uid}',${di},${ei},${s},'reps',this.value)">
       <button class="chk-btn${isDone?' chk':''}" id="cb_${k}" onclick="toggleSet('${uid}',${di},${ei},${s},${ex.restSec})">${isDone?"✓":"☐"}</button>
       ${prevHintHtml}
     </div>
@@ -4482,30 +4890,30 @@ function buildExCard(ex, di, ei, prevSets, isOverride) {
       <button class="btn btn-outline btn-sm" style="flex:1" onclick="moveExercise(${di},${ei},1)" ${ei>=exCount-1?'disabled':''}>▼ Aşağı Taşı</button>
     </div>
     <div class="edit-grid">
-    <div class="edit-field"><label>Egzersiz Adı</label><input class="edit-input" value="${ex.name}" onchange="editExerciseFieldWithSync(${di},${ei},'name',this.value)"></div>
-    <div class="edit-field"><label>Kas Grubu</label><input class="edit-input" value="${ex.muscle}" onchange="editExerciseFieldWithSync(${di},${ei},'muscle',this.value)"></div>
+    <div class="edit-field"><label>Egzersiz Adı</label><input class="edit-input" value="${escapeHtml(ex.name)}" onchange="editExerciseFieldWithSync(${di},${ei},'name',this.value)"></div>
+    <div class="edit-field"><label>Kas Grubu</label><input class="edit-input" value="${escapeHtml(ex.muscle)}" onchange="editExerciseFieldWithSync(${di},${ei},'muscle',this.value)"></div>
     <div class="edit-field"><label>Set</label><input class="edit-input" type="number" min="1" max="10" value="${ex.sets}" onchange="editExerciseFieldWithSync(${di},${ei},'sets',this.value)"></div>
-    <div class="edit-field"><label>Tekrar</label><input class="edit-input" value="${ex.reps}" onchange="editExerciseFieldWithSync(${di},${ei},'reps',this.value)"></div>
+    <div class="edit-field"><label>Tekrar</label><input class="edit-input" value="${escapeHtml(ex.reps)}" onchange="editExerciseFieldWithSync(${di},${ei},'reps',this.value)"></div>
     <div class="edit-field"><label>Dinlenme (sn)</label><input class="edit-input" type="number" value="${ex.restSec}" onchange="editExerciseFieldWithSync(${di},${ei},'restSec',this.value)"></div>
     <div class="edit-field" style="display:flex;align-items:flex-end"><button class="btn btn-danger btn-sm" onclick="delEx(${di},${ei})">🗑 Egzersizi Sil</button></div>
   </div></div>`:'';
   const gifUrl = findExerciseGif(ex.name);
-  const gifHtml = gifUrl ? `<div class="ex-gif"><img src="${gifUrl}" alt="${ex.name}" loading="lazy" style="width:100%;max-width:280px;border-radius:8px;margin:0 auto 10px;display:block"></div>` : '';
+  const gifHtml = gifUrl ? `<div class="ex-gif"><img src="${escapeHtml(gifUrl)}" alt="${escapeHtml(ex.name)}" loading="lazy" style="width:100%;max-width:280px;border-radius:8px;margin:0 auto 10px;display:block"></div>` : '';
   card.innerHTML = `<div class="ex-header" onclick="toggleEC('ec_${di}_${ei}')">
     <div class="ex-header-top">
       <div class="ex-num-badge">${ei+1}</div>
-      <div class="ex-info"><div class="ex-name-display">${ex.name}</div><div class="ex-muscle-display">${(()=>{
+      <div class="ex-info"><div class="ex-name-display">${escapeHtml(ex.name)}</div><div class="ex-muscle-display">${(()=>{
         const isolate = ex.muscle.split('·')[0].split('+')[0].trim();
         const region = dashMuscleRegion(ex.muscle);
         const showIsolate = isolate && region.toLowerCase()!==isolate.toLowerCase();
-        return '<span style="color:#ef4444;font-weight:500">'+region+'</span>'+(showIsolate?'<span style="color:var(--muted)"> · '+isolate+'</span>':'');
+        return '<span style="color:#ef4444;font-weight:500">'+escapeHtml(region)+'</span>'+(showIsolate?'<span style="color:var(--muted)"> · '+escapeHtml(isolate)+'</span>':'');
       })()}</div></div>
       <div class="expand-arr">⌄</div>
     </div>
     <div class="ex-header-actions">
       <div class="ex-meta">
         <div class="meta-pill${comp?' done-pill':''}" id="mp_${di}_${ei}">${done}/${ex.sets}</div>
-        <div class="meta-pill">${ex.reps}×${ex.sets}</div>
+        <div class="meta-pill">${escapeHtml(ex.reps)}×${ex.sets}</div>
       </div>
       <button onclick="event.stopPropagation();showExerciseDetailModal(${di},${ei})" title="Hareket detayı (GIF, geçmiş, grafik, rekorlar)" style="background:none;border:1px solid var(--border);border-radius:6px;color:var(--muted);padding:5px 6px;cursor:pointer;flex-shrink:0;line-height:0;display:flex;align-items:center;font-size:12px">ℹ️</button>
       <button onclick="event.stopPropagation();copyExerciseInfo(${di},${ei},this)" title="Hareket adını kopyala" style="background:none;border:1px solid var(--border);border-radius:6px;color:var(--muted);padding:5px 6px;cursor:pointer;flex-shrink:0;line-height:0;display:flex;align-items:center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>
@@ -4522,9 +4930,9 @@ function buildExCard(ex, di, ei, prevSets, isOverride) {
     </div>`:''}
     ${editArea}
     <div class="ex-notes"><label>Egzersiz Notu</label>
-      <textarea rows="1" placeholder="Genel not..." oninput="qSave('${uid}',${di},${ei},-1,'note',this.value)">${(setCache['exn_'+uid+'_'+di+'_'+ei]||'')}</textarea>
+      <textarea rows="1" placeholder="Genel not..." oninput="qSave('${uid}',${di},${ei},-1,'note',this.value)">${escapeHtml(setCache[`${uid}_${di}_${ei}_0`]?.note||'')}</textarea>
     </div>
-    ${ex.tip?'<div class="ex-tip"><span>💡</span><span>'+ex.tip+'</span></div>':''}
+    ${ex.tip?'<div class="ex-tip"><span>💡</span><span>'+escapeHtml(ex.tip)+'</span></div>':''}
   </div>`;
   return card;
 }
@@ -4575,7 +4983,8 @@ function parseWeightStr(v){
 }
 
 function qSave(uid,di,ei,si,field,val){
-  if(si===-1){setCache['exn_'+uid+'_'+di+'_'+ei]=val;return;}
+  // Hareket notu ilk setin satırında tutulur (workout_sets.note).
+  if(si===-1){ saveSet(uid,di,ei,0,{note:val}); return; }
   if(field==='weight'){ saveSet(uid,di,ei,si,{weight:parseWeightStr(val)}); return; }
   saveSet(uid,di,ei,si,{[field]:val});
 }
@@ -4609,11 +5018,65 @@ async function loadPreviousSetsMap(uid, exerciseNames){
   return result;
 }
 
-// PR bildirimi (dashboard) icin append-only gecmis log'u - bkz. scripts/set-history-table.sql
-async function logSetHistory(uid, exerciseName, weight, reps){
-  try{
-    await sb.from('set_history').insert({user_id:uid, exercise_name:exerciseName, weight:parseFloat(weight), reps: reps?String(reps):null});
-  }catch(e){ console.error('logSetHistory error:', e); }
+// ── SET GEÇMİŞİ (set_history) ──
+// Satır kimliği gün + hareket + set sırasından üretilir: aynı set tekrar
+// işaretlenince ikinci satır değil aynı satır yazılır, tik kalkınca silinir.
+function stableUuid(text){
+  const h = [0x9e3779b9, 0x243f6a88, 0xb7e15162, 0xdeadbeef];
+  for(let i=0;i<text.length;i++){
+    const c = text.charCodeAt(i);
+    for(let j=0;j<4;j++){ h[j] = Math.imul(h[j]^(c+j*131), [2654435761,1597334677,2246822507,3266489909][j]); h[j] ^= h[j]>>>15; }
+  }
+  for(let r=0;r<4;r++) for(let j=0;j<4;j++){ h[j] = Math.imul(h[j]^h[(j+1)%4], 2246822507); h[j] ^= h[j]>>>13; }
+  const x = h.map(v=>(v>>>0).toString(16).padStart(8,'0')).join('');
+  return `${x.slice(0,8)}-${x.slice(8,12)}-8${x.slice(13,16)}-a${x.slice(17,20)}-${x.slice(20,32)}`;
+}
+// workoutDate: antrenmanın yapıldığı günün Date'i. Geçmiş bir gün işaretlenirse
+// kayıt bugüne değil o güne yazılır.
+function buildSetHistoryRow(uid, day, workoutDate, ei, si, set, now){
+  const ex = day?.exercises?.[ei];
+  if(!uid || !ex) return null;
+  const date = localDateStr(workoutDate);
+  // Aynı hareket günde iki kez geçebilir; kaçıncı geçtiği kimliğe girer ki
+  // hareketlerin yeri değişse de kayıt aynı kalsın.
+  const nth = day.exercises.slice(0,ei).filter(e=>normalizeExName(e.name)===normalizeExName(ex.name)).length;
+  return {
+    id: stableUuid([uid, date, normalizeExName(ex.name), nth, si].join('|')),
+    user_id: uid, exercise_name: ex.name,
+    weight: parseFloat(set.weight)||0, // kilosuz hareketler 0 ile yazılır
+    reps: set.reps ? String(set.reps) : null,
+    logged_at: (date===localDateStr(now) ? now : workoutDate).toISOString(),
+    set_index: si, is_warmup: ex.setsDef?.[si]?.type==='warmup',
+  };
+}
+let _setHistoryExtraColumns = true; // scripts/set-history-set-details.sql çalıştırılmadıysa false olur
+async function writeSetHistoryRow(row){
+  const {error: delErr} = await sb.from('set_history').delete().eq('id', row.id);
+  if(delErr) return {error: delErr};
+  const {set_index, is_warmup, ...base} = row;
+  let res = await sb.from('set_history').insert(_setHistoryExtraColumns ? row : base);
+  if(res.error && _setHistoryExtraColumns && /set_index|is_warmup/i.test(res.error.message||'')){
+    _setHistoryExtraColumns = false;
+    res = await sb.from('set_history').insert(base);
+  }
+  return res;
+}
+let _setHistoryQueue = Promise.resolve();
+// Aynı sete art arda gelen yazma/silmeler sırayla çalışır; bağlantı yoksa kuyruğa girer.
+function syncSetHistory(uid, di, ei, si){
+  const row = buildSetHistoryRow(uid, effectiveDay(di), dateForDayIndex(di, curDayOffset), ei, si, setCache[`${uid}_${di}_${ei}_${si}`]||{}, new Date());
+  if(!row) return Promise.resolve();
+  const done = !!setCache[`${uid}_${di}_${ei}_${si}`]?.done;
+  _setHistoryQueue = _setHistoryQueue.then(async ()=>{
+    let error;
+    try{ ({error} = done ? await writeSetHistoryRow(row) : await sb.from('set_history').delete().eq('id', row.id)); }
+    catch(e){ error = e; }
+    const id = 'hist:'+row.id;
+    if(!error){ dropOutbox(id); return; }
+    if(isNetworkError(error)) enqueueOutbox(done ? {id, kind:'history', row} : {id, kind:'historyDelete', rowId:row.id});
+    else console.error('set_history yazılamadı:', error);
+  });
+  return _setHistoryQueue;
 }
 
 // ── EGZERSİZ DETAY MODALI (Hakkında / Geçmiş / Grafik / Rekorlar) ──
@@ -4670,9 +5133,9 @@ async function showExerciseDetailModalByName(name){
   modal.onclick=(e)=>{ if(e.target===modal) closeExerciseDetailModal(); };
   modal.innerHTML = `<div style="background:var(--surface);width:100%;max-width:480px;max-height:88vh;border-radius:20px 20px 0 0;overflow:hidden;display:flex;flex-direction:column">
     <div style="display:flex;align-items:center;justify-content:space-between;padding:16px;border-bottom:1px solid var(--border);flex-shrink:0">
-      <h3 style="font-family:'Inter',sans-serif;font-weight:700;font-size:21px;letter-spacing:.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:10px">${name}</h3>
+      <h3 style="font-family:'Inter',sans-serif;font-weight:700;font-size:21px;letter-spacing:.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:10px">${escapeHtml(name)}</h3>
       <div style="display:flex;align-items:center;gap:10px;flex-shrink:0">
-        ${localRow?._custom?`<button onclick="confirmDeleteCustomExercise('${localRow._customId}','${name.replace(/'/g,"\\'")}')" style="background:none;border:none;color:var(--acc2);font-size:17px;cursor:pointer;line-height:1">🗑</button>`:''}
+        ${localRow?._custom?`<button onclick="confirmDeleteCustomExercise('${localRow._customId}',${jsArg(name)})" style="background:none;border:none;color:var(--acc2);font-size:17px;cursor:pointer;line-height:1">🗑</button>`:''}
         <button onclick="closeExerciseDetailModal()" style="background:none;border:none;color:var(--text-muted);font-size:22px;cursor:pointer;line-height:1">✕</button>
       </div>
     </div>
@@ -4712,7 +5175,7 @@ function renderExDetailBody(){
 function renderExDetailAbout(){
   const {dbRow, localRow, name} = _exDetail;
   const gifHtml = dbRow?.gif_url
-    ? `<img src="${dbRow.gif_url}" alt="${name}" style="width:100%;max-width:260px;border-radius:12px;display:block;margin:0 auto 14px;background:#fff">`
+    ? `<img src="${escapeHtml(dbRow.gif_url)}" alt="${escapeHtml(name)}" style="width:100%;max-width:260px;border-radius:12px;display:block;margin:0 auto 14px;background:#fff">`
     : `<div style="width:100%;max-width:260px;aspect-ratio:1;margin:0 auto 14px;border-radius:12px;background:var(--surface2);display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-size:12px;text-align:center;padding:20px">GIF henüz eklenmedi<br>(içe aktarma devam ediyor)</div>`;
   const target = dbRow?.target || reportPrimaryMuscle(localRow?.muscle) || '';
   const equipment = dbRow?.equipment || '';
@@ -4722,11 +5185,11 @@ function renderExDetailAbout(){
   return `
     ${gifHtml}
     <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px">
-      ${target?`<span style="background:var(--acc-dim);color:var(--acc);border:1px solid var(--acc-border);padding:4px 12px;border-radius:12px;font-size:11px;font-weight:700;text-transform:capitalize">🎯 ${target}</span>`:''}
-      ${equipment?`<span style="background:var(--surface2);color:var(--text-muted);border:1px solid var(--border);padding:4px 12px;border-radius:12px;font-size:11px;text-transform:capitalize">🏋️ ${equipment}</span>`:''}
+      ${target?`<span style="background:var(--acc-dim);color:var(--acc);border:1px solid var(--acc-border);padding:4px 12px;border-radius:12px;font-size:11px;font-weight:700;text-transform:capitalize">🎯 ${escapeHtml(target)}</span>`:''}
+      ${equipment?`<span style="background:var(--surface2);color:var(--text-muted);border:1px solid var(--border);padding:4px 12px;border-radius:12px;font-size:11px;text-transform:capitalize">🏋️ ${escapeHtml(equipment)}</span>`:''}
     </div>
-    ${secondary.length?`<div style="margin-bottom:14px"><div style="font-size:10px;text-transform:uppercase;letter-spacing:.8px;color:var(--text-muted);margin-bottom:6px">İkincil Kaslar</div><div style="display:flex;flex-wrap:wrap;gap:6px">${secondary.map(m=>`<span style="background:var(--surface2);border:1px solid var(--border);padding:3px 10px;border-radius:10px;font-size:10px;color:var(--text);text-transform:capitalize">${m}</span>`).join('')}</div></div>`:''}
-    ${instructions.length?`<div><div style="font-size:10px;text-transform:uppercase;letter-spacing:.8px;color:var(--text-muted);margin-bottom:8px">Talimatlar</div><ol style="padding-left:18px;display:flex;flex-direction:column;gap:8px;margin:0">${instructions.map(s=>`<li style="font-size:13px;line-height:1.5">${s}</li>`).join('')}</ol></div>`:'<div class="empty-state">Bu hareket için henüz talimat eklenmedi.</div>'}
+    ${secondary.length?`<div style="margin-bottom:14px"><div style="font-size:10px;text-transform:uppercase;letter-spacing:.8px;color:var(--text-muted);margin-bottom:6px">İkincil Kaslar</div><div style="display:flex;flex-wrap:wrap;gap:6px">${secondary.map(m=>`<span style="background:var(--surface2);border:1px solid var(--border);padding:3px 10px;border-radius:10px;font-size:10px;color:var(--text);text-transform:capitalize">${escapeHtml(m)}</span>`).join('')}</div></div>`:''}
+    ${instructions.length?`<div><div style="font-size:10px;text-transform:uppercase;letter-spacing:.8px;color:var(--text-muted);margin-bottom:8px">Talimatlar</div><ol style="padding-left:18px;display:flex;flex-direction:column;gap:8px;margin:0">${instructions.map(s=>`<li style="font-size:13px;line-height:1.5">${escapeHtml(s)}</li>`).join('')}</ol></div>`:'<div class="empty-state">Bu hareket için henüz talimat eklenmedi.</div>'}
   `;
 }
 function renderExDetailHistory(){
@@ -4821,8 +5284,6 @@ async function toggleSet(uid,di,ei,si,rs){
   if(newDone){
     fields.done_at=new Date().toISOString();
     if(rs>0)startRest(rs);
-    const exName=effectiveDay(di)?.exercises?.[ei]?.name;
-    if(exName&&fields.weight)logSetHistory(uid,exName,fields.weight,fields.reps);
     // Manuel baslatilmamissa, gunun ilk set isaretlemesinde antrenman
     // zamanlayicisini otomatik baslat.
     if(!loadWorkoutTimer(uid,di)) startWorkoutTimer(uid,di);
@@ -4856,7 +5317,10 @@ async function toggleSet(uid,di,ei,si,rs){
     if(mp){ mp.textContent=`${doneAfterRevert}/${ex.sets}`; mp.className=`meta-pill${doneAfterRevert===ex.sets?' done-pill':''}`; }
     doneAfterRevert===ex.sets?document.getElementById(`ec_${di}_${ei}`)?.classList.add('completed'):document.getElementById(`ec_${di}_${ei}`)?.classList.remove('completed');
     renderDayTabs();
-  } else if(newDone){
+    return;
+  }
+  syncSetHistory(uid,di,ei,si);
+  if(newDone){
     // Bu seti isaretlemek gunun SON eksik setiyse, "Günü Tamamla"ya elle
     // basmayi beklemeden otomatik tetikle (zamanlayiciyi durdurup suresini
     // kaydetmek dahil - finishDay zaten bunu yapiyor).
@@ -4906,6 +5370,7 @@ async function removeSetFromEx(uid, di, ei){
   const ex = activeProgram()[di]?.exercises[ei];
   if(!ex || ex.sets<=1) return;
   if(!confirm('Son set silinsin mi?')) return;
+  if(!(await readyForStructuralEdit())) return;
   const si = ex.sets - 1;
   const k = uid+'_'+di+'_'+ei+'_'+si;
   const dbId = setCache[k]?.db_id;
@@ -4938,19 +5403,31 @@ async function removeSetFromEx(uid, di, ei){
 // zaten çağıran tarafından filtrelenir). storageOffset: storageDayIndex'teki
 // AYNI +7 alternan-hafta kayması (changeDay/moveDayDataTo hangi diziyi
 // döndürdüyse - programs/altPrograms - ona göre 0 ya da 7).
+// Hata olursa geçici slotlar geri alınır ve false döner; çağıran programı değiştirmemeli.
 async function migrateWorkoutSetsForDayPermutation(userId, permutation, storageOffset){
   const moves = (permutation||[]).filter(m=>m.from!==m.to);
-  if(!moves.length || !userId) return;
+  if(!moves.length || !userId) return true;
   const offset = storageOffset||0;
+  const move = async (from, to)=>{
+    for(let i=0;i<3;i++){
+      let error;
+      try{ ({error} = await sb.from('workout_sets').update({day_index:to}).eq('user_id',userId).eq('day_index',from)); }catch(e){ error = e; }
+      if(!error) return true;
+      console.error('migrateWorkoutSetsForDayPermutation hatası:', error);
+    }
+    return false;
+  };
+  const done = [];
+  const rollback = async ()=>{ for(const [from,to] of done.reverse()) await move(to, from); };
   for(const m of moves){
-    const fromStore = m.from+offset, tempStore = -1000-(m.from+offset);
-    try{ await sb.from('workout_sets').update({day_index:tempStore}).eq('user_id',userId).eq('day_index',fromStore); }
-    catch(e){ console.error('migrateWorkoutSetsForDayPermutation (1. aşama) hatası:', e); }
+    const from = m.from+offset, temp = -1000-from;
+    if(!(await move(from, temp))){ await rollback(); return false; }
+    done.push([from,temp]);
   }
   for(const m of moves){
-    const tempStore = -1000-(m.from+offset), toStore = m.to+offset;
-    try{ await sb.from('workout_sets').update({day_index:toStore}).eq('user_id',userId).eq('day_index',tempStore); }
-    catch(e){ console.error('migrateWorkoutSetsForDayPermutation (2. aşama) hatası:', e); }
+    const temp = -1000-(m.from+offset), to = m.to+offset;
+    if(!(await move(temp, to))){ await rollback(); return false; }
+    done.push([temp,to]);
   }
   // setCache HER ZAMAN mantıksal 0-6 index kullanır (storageOffset sadece
   // Supabase'e yazılan/okunan day_index için geçerli, bkz. storageDayIndex
@@ -4970,6 +5447,7 @@ async function migrateWorkoutSetsForDayPermutation(userId, permutation, storageO
   });
   moved.forEach(({oldKey})=>{ delete setCache[oldKey]; });
   moved.forEach(({newKey,value})=>{ setCache[newKey] = value; });
+  return true;
 }
 
 // Gün başlığındaki Pazartesi..Pazar seçicisiyle bir günü BAŞKA bir haftanın
@@ -4990,16 +5468,20 @@ async function changeDay(di, newDay){
   // kaynaktan (programs ya da alternan hafta ise altPrograms) geldiyse
   // AYNI yere geri yazmak gerekiyor - aksi halde alternan B haftasındayken
   // düzenleme hiç görünmeyen programs[uid]'e yazılır.
+  if(!(await readyForStructuralEdit())) return;
   const usingAlt = !!(altPrograms[uid] && isAltWeek());
   const rotated = rotateScheduleToStartDay(usingAlt ? altPrograms[uid] : programs[uid], di, targetIdx);
-  if(usingAlt) altPrograms[uid] = rotated; else programs[uid] = rotated;
   // rotateScheduleToStartDay 7 PRİM olduğu için (herhangi bir kaydırma
   // miktarı) HER ZAMAN tüm haftayı TEK bir 7'li döngüde permüte eder - bu
   // yüzden i=0..6 için (di+i)%7 -> (targetIdx+i)%7 eşlemesinin TAMAMI
   // geçerli, sadece "di" ile "targetIdx" arasındaki tek bir çift değil.
   const n = 7;
   const permutation = Array.from({length:n}, (_,i)=>({from:(di+i)%n, to:(targetIdx+i)%n}));
-  await migrateWorkoutSetsForDayPermutation(uid, permutation, usingAlt?7:0);
+  if(await migrateWorkoutSetsForDayPermutation(uid, permutation, usingAlt?7:0)===false){
+    showErrorToast('Gün taşınamadı, programın değişmedi. Bağlantını kontrol edip tekrar dene.');
+    return;
+  }
+  if(usingAlt) altPrograms[uid] = rotated; else programs[uid] = rotated;
   curDay = targetIdx;
   curDayOffset = 0;
   persistCurDay();
@@ -5084,7 +5566,7 @@ async function ensureWeekSessionsLoaded(offsetVal){
   weekEnd.setDate(weekStart.getDate() + 7);
   const key = localDateStr(weekStart);
   if(weekSessionCacheExtra[key]) return;
-  const {data, error} = await sb.from('session_logs').select('day_name,logged_at')
+  const {data, error} = await sb.from('session_logs').select('id,day_name,logged_at')
     .eq('user_id', uid).gte('logged_at', weekStart.toISOString()).lt('logged_at', weekEnd.toISOString());
   if(error) return;
   // Sorgu surerken profil degismis olabilir - artik gecersiz/baska bir
@@ -5121,10 +5603,28 @@ function changeDayType(di,type){
   renderDayContent(di);renderDayTabs();renderWeekGrid();
 }
 
-function delEx(di,ei){
-  if(!confirm(`"${activeProgram()[di].exercises[ei].name}" silinsin mi?`))return;
-  activeProgram()[di].exercises.splice(ei,1);
-  saveProgram(activeProfile().id);renderDayContent(di);
+async function delEx(di,ei){
+  const uid = activeProfile()?.id;
+  const exList = activeProgram()[di]?.exercises;
+  if(!uid || !exList?.[ei]) return;
+  if(!confirm(`"${exList[ei].name}" silinsin mi?`)) return;
+  if(!(await readyForStructuralEdit())) return;
+  const count = exList.length;
+  const [removed] = exList.splice(ei,1);
+  if(await saveProgram(uid)===false){ exList.splice(ei,0,removed); return; }
+  // Set kayıtları hareketin sıra numarasıyla tutulur: silinenin kayıtları
+  // kalkar, sonraki hareketlerin kayıtları birer sıra yukarı kayar.
+  const cached = Object.keys(setCache).filter(k=>k.startsWith(`${uid}_${di}_`)).map(k=>[k, k.split('_').map(Number).slice(-2), setCache[k]]);
+  cached.forEach(([k])=>delete setCache[k]);
+  cached.forEach(([,[e,s],v])=>{ if(e!==ei) setCache[`${uid}_${di}_${e>ei?e-1:e}_${s}`] = v; });
+  const storeDi = storageDayIndex(uid, di);
+  const rows = ()=>sb.from('workout_sets');
+  let {error} = await rows().delete().eq('user_id',uid).eq('day_index',storeDi).eq('exercise_index',ei);
+  for(let j=ei+1; j<count && !error; j++){
+    ({error} = await rows().update({exercise_index:j-1}).eq('user_id',uid).eq('day_index',storeDi).eq('exercise_index',j));
+  }
+  if(error){ console.error('delEx set kaydırma hatası:', error); showErrorToast('⚠️ Hareket silindi ama sonraki hareketlerin kayıtları taşınamadı.'); }
+  renderDayContent(di);
 }
 
 async function moveExercise(di, ei, dir){
@@ -5132,6 +5632,7 @@ async function moveExercise(di, ei, dir){
   const exList = activeProgram()[di]?.exercises;
   const ej = ei + dir;
   if(!exList || ej<0 || ej>=exList.length) return;
+  if(!(await readyForStructuralEdit())) return;
   // 1) egzersiz sırasını değiştir
   [exList[ei], exList[ej]] = [exList[ej], exList[ei]];
   // 2) o iki index'e ait yerel set/not önbelleğini de değiştir (kayıtlı ağırlık/tekrar egzersizle birlikte gitsin)
@@ -5141,10 +5642,6 @@ async function moveExercise(di, ei, dir){
     if(setCache[kb]!==undefined) setCache[ka]=setCache[kb]; else delete setCache[ka];
     if(tmp!==undefined) setCache[kb]=tmp; else delete setCache[kb];
   }
-  const na=`exn_${uid}_${di}_${ei}`, nb=`exn_${uid}_${di}_${ej}`;
-  const tmpNote = setCache[na];
-  if(setCache[nb]!==undefined) setCache[na]=setCache[nb]; else delete setCache[na];
-  if(tmpNote!==undefined) setCache[nb]=tmpNote; else delete setCache[nb];
   await saveProgram(uid);
   // 3) Supabase'deki set kayitlarinin exercise_index'ini de karsilikli degistir (gecici deger uzerinden, unique cakismasini onlemek icin)
   const storeDi = storageDayIndex(uid, di);
@@ -5305,7 +5802,26 @@ function dateForDayIndex(di, offset=0){
 // Supabase "schema cache"de bulamadigi icin TUM insert'i reddediyor - bu da
 // gunu tamamlamayi tamamen kilitliyordu. Artik boyle bir hata yakalanirsa
 // duration_sec'siz tekrar deneniyor; sure kaydedilmeden ama gun tamamlanmis olur.
+// Bağlantı yoksa kayıt kuyruğa girer ve geçici bir kimlikle geri döner.
+function isQueuedLogId(id){ return String(id).startsWith('queued_'); }
 async function insertSessionLog(row){
+  row = {...row, logged_at: row.logged_at || new Date().toISOString()};
+  let res;
+  try{ res = isOffline() ? {error:{name:'AbortError'}} : await insertSessionLogOnline(row); }catch(e){ res = {error:e}; }
+  if(!res.error || !isNetworkError(res.error)) return res;
+  const logId = 'queued_'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+  if(!enqueueOutbox({id:'session:'+logId, kind:'session', logId, row})) return res;
+  return {data:{...row, id:logId}, error:null};
+}
+async function deleteSessionLog(id){
+  if(isQueuedLogId(id)){
+    const item = readOutbox().find(x=>x.logId===id);
+    if(item){ dropOutbox(item.id); return {error:null}; }
+    return {error:{message:'Kayıt az önce sunucuya gönderildi, sayfayı yenileyip tekrar dene.'}};
+  }
+  return sb.from('session_logs').delete().eq('id', id);
+}
+async function insertSessionLogOnline(row){
   let res = await sb.from('session_logs').insert(row).select().single();
   if(res.error && /duration_sec/i.test(res.error.message||'')){
     console.warn('session_logs.duration_sec kolonu yok (scripts/session-logs-duration-column.sql calistirilmamis) - sure kaydedilmeden devam ediliyor.');
@@ -5325,7 +5841,8 @@ async function insertSessionLog(row){
 // loglandiysa, ilgisiz bir gun de yanlislikla "tamamlandi" gosteriyordu.)
 function isDayDoneThisWeek(dayName, di){
   const targetKey = localDateStr(dateForDayIndex(di, curDayOffset));
-  return sessionCache.some(s=>s.day_name===dayName && localDateStr(new Date(s.logged_at))===targetKey);
+  // sessionCache son 50 kaydı tutar; daha eski haftalar ayrıca yüklenir.
+  return [sessionCache, ...Object.values(weekSessionCacheExtra)].some(list=>list.some(s=>s.day_name===dayName && localDateStr(new Date(s.logged_at))===targetKey));
 }
 
 // confirmFinishDay (elle) VE autoFinishIfAllSetsDone (otomatik) tarafindan
@@ -5358,6 +5875,7 @@ function computeFinishDayStats(di){
 async function autoFinishIfAllSetsDone(uid, di){
   const prog = effectiveDay(di);
   if(!prog || prog.type!=='full' || !prog.exercises || !prog.exercises.length) return;
+  if(curDayOffset>0) return;
   if(isDayDoneThisWeek(prog.name, di)) return;
   const allDone = prog.exercises.every((ex,ei)=>{
     if(!ex.sets) return false;
@@ -5376,7 +5894,15 @@ async function autoFinishIfAllSetsDone(uid, di){
   await finishDay(di, sets, Math.round(vol), skipped.length?skipped:null);
 }
 
+// Gelecek haftanın günü tamamlanamaz: kayıt gelecek bir tarihe yazılır ve o
+// hafta gelince gün yapılmadan "tamamlandı" görünürdü.
+function blockFutureWeek(){
+  if(curDayOffset<=0) return false;
+  showErrorToast('Bu gün gelecek haftanın. Bu haftaki güne geçip tamamla.');
+  return true;
+}
 function confirmFinishDay(di){
+  if(blockFutureWeek()) return;
   const prog=effectiveDay(di);
   const {sets, vol, skipped} = computeFinishDayStats(di);
   if(skipped.length){
@@ -5393,7 +5919,7 @@ function confirmFinishDay(di){
   modal.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.8);display:flex;align-items:center;justify-content:center;z-index:500;padding:20px';
   modal.innerHTML=`<div style="background:var(--surface);border:1px solid rgba(232,93,4,.3);border-radius:16px;padding:24px;max-width:340px;width:100%;text-align:center">
     <div style="font-size:36px;margin-bottom:12px">🏁</div>
-    <h3 style="font-family:'Inter',sans-serif;font-weight:700;font-size:22px;letter-spacing:.5px;margin-bottom:6px">${prog.name}</h3>
+    <h3 style="font-family:'Inter',sans-serif;font-weight:700;font-size:22px;letter-spacing:.5px;margin-bottom:6px">${escapeHtml(prog.name)}</h3>
     <p style="font-size:12px;color:var(--text-muted);margin-bottom:16px">${sets} set tamamlandı · ${Math.round(vol)} kg hacim</p>
     <p style="font-size:11px;color:#e85d04;margin-bottom:20px">Bu günü tamamlamak istediğine emin misin?</p>
     <div style="display:flex;gap:8px">
@@ -5443,7 +5969,7 @@ async function computeSessionPRCount(uid, di, exerciseRows){
   // kaydediliyordu ama kutlama ekrani (konfeti/yildizlar) hic acilmiyordu.
   const prog=effectiveDay(di);
   const names=[...new Set(exerciseRows.map(r=>r.name))];
-  const todayStart=new Date(); todayStart.setHours(0,0,0,0);
+  const todayStart=dateForDayIndex(di, curDayOffset); todayStart.setHours(0,0,0,0);
   const {data}=await sb.from('set_history').select('exercise_name,weight,logged_at')
     .eq('user_id', uid).in('exercise_name', names).lt('logged_at', todayStart.toISOString());
   const priorMax={};
@@ -5484,9 +6010,9 @@ async function showWorkoutCompleteModal(di, durationSec, vol, logId, exRows){
   const dateTxt=dateForDayIndex(di, curDayOffset).toLocaleDateString('tr-TR',{day:'numeric',month:'long',weekday:'long'});
   const durTxt=durationSec!=null?fmtDuration(durationSec):'-';
   const exHtml=exRows.map(r=>{
-    const bestTxt=r.best&&r.best.weight?`${r.best.weight} kg x ${r.best.reps}`:'-';
+    const bestTxt=r.best&&r.best.weight?`${r.best.weight} kg x ${escapeHtml(r.best.reps)}`:'-';
     return '<div style="display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid var(--border)">'
-      + '<span style="font-size:12px;color:var(--text-sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+r.doneCount+' x '+r.name+'</span>'
+      + '<span style="font-size:12px;color:var(--text-sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+r.doneCount+' x '+escapeHtml(r.name)+'</span>'
       + '<span style="font-size:12px;font-weight:600;flex-shrink:0;margin-left:10px">'+bestTxt+'</span>'
       + '</div>';
   }).join('') || '<div class="empty-state" style="padding:8px 0">Kaydedilen set yok.</div>';
@@ -5501,7 +6027,7 @@ async function showWorkoutCompleteModal(di, durationSec, vol, logId, exRows){
     + '<h2 style="font-family:\'Inter\',sans-serif;font-weight:700;font-size:24px;letter-spacing:.3px;margin-bottom:4px">Harika!</h2>'
     + '<p style="font-size:13px;color:var(--text-sub);margin-bottom:20px">'+subtitle+'</p>'
     + '<div style="text-align:left;background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:16px">'
-    + '<div style="font-weight:700;font-size:16px;margin-bottom:2px">'+prog.name+'</div>'
+    + '<div style="font-weight:700;font-size:16px;margin-bottom:2px">'+escapeHtml(prog.name)+'</div>'
     + '<div style="font-size:11px;color:var(--text-muted);margin-bottom:12px">'+dateTxt+'</div>'
     + '<div style="display:flex;gap:16px;margin-bottom:12px;flex-wrap:wrap">'
     + '<span style="font-size:12px;color:var(--text-sub)">⏱ '+durTxt+'</span>'
@@ -5553,8 +6079,11 @@ async function finishDay(di,sets,vol,skippedSets){
 
 async function undoFinish(logId){
   document.getElementById('finishToast')?.remove();
-  await sb.from('session_logs').delete().eq('id',logId);
+  const {error} = await deleteSessionLog(logId);
+  if(error){ showErrorToast('Geri alınamadı: '+(error.message||'bağlantı yok')); return; }
   await loadSessionLogs(activeProfile()?.id);
+  renderWeekGrid();
+  renderDayContent(curDay);
   const t=document.createElement('div');
   t.style.cssText='position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid var(--border-strong);border-radius:12px;padding:12px 20px;z-index:500;font-size:12px;color:var(--text-muted)';
   t.textContent='↩ Antrenman kaydı geri alındı';
@@ -5571,10 +6100,10 @@ async function confirmUnfinishDay(di){
   // Buton zaten isDayDoneThisWeek(day.name, di) kriterine gore gosteriliyor -
   // ayni mantikla, di'nin gercek takvim tarihine ait kaydi hedefliyoruz.
   const targetKey = localDateStr(dateForDayIndex(di, curDayOffset));
-  const target = sessionCache.find(s=>s.day_name===prog.name && localDateStr(new Date(s.logged_at))===targetKey);
+  const target = [sessionCache, ...Object.values(weekSessionCacheExtra)].flat().find(s=>s.id && s.day_name===prog.name && localDateStr(new Date(s.logged_at))===targetKey);
   if(!target) return;
   if(!confirm(`"${prog.name}" için tamamlanma kaydı kaldırılsın mı?`)) return;
-  const {error} = await sb.from('session_logs').delete().eq('id', target.id);
+  const {error} = await deleteSessionLog(target.id);
   if(error){ alert('Kaldırılamadı: '+error.message); return; }
   await loadSessionLogs(uid);
   renderWeekGrid();
@@ -5586,12 +6115,12 @@ function renderHIITDay(el,day,di,isOverride){
   const canEditHere = canEdit() && !isOverride;
   const overrideBadge = isOverride ? '<span style="font-size:9px;padding:3px 8px;border-radius:8px;background:rgba(56,182,255,.15);color:var(--acc3);border:1px solid rgba(56,182,255,.3);white-space:nowrap">📌 Bugüne özel</span>' : '';
   el.innerHTML=`<div class="day-head-row">
-    <input class="day-head-title" value="${day.name}" ${canEditHere&&editMode?'':'readonly'} onchange="activeProgram()[${di}].name=this.value;saveProgram(activeProfile().id)">
+    <input class="day-head-title" value="${escapeHtml(day.name)}" ${canEditHere&&editMode?'':'readonly'} onchange="activeProgram()[${di}].name=this.value;saveProgram(activeProfile().id)">
     ${overrideBadge}
     ${canEditHere?`<button class="btn btn-outline btn-sm" onclick="toggleEdit()" style="${editMode?'border-color:var(--acc4);color:var(--acc4)':''}">${editMode?'✓ Bitti':'✏️ Düzenle'}</button>`:''}
     ${canEdit()?`<button class="btn btn-outline btn-sm" onclick="showDayMenu(${di},this)" title="Gün seçenekleri">⋯</button>`:''}
   </div>
-  <div class="hiit-card"><div class="hiit-head"><h3>⚡ ${day.name}</h3><span style="font-size:10px;color:var(--muted)">${day.day}</span></div>
+  <div class="hiit-card"><div class="hiit-head"><h3>⚡ ${escapeHtml(day.name)}</h3><span style="font-size:10px;color:var(--muted)">${day.day}</span></div>
   <div class="hiit-body">
     <div class="hiit-g">
       <div class="hg"><div class="v">${h.work}</div><div class="l">Çalışma sn</div></div>
@@ -5600,12 +6129,29 @@ function renderHIITDay(el,day,di,isOverride){
     </div>
     <div class="hiit-live" id="hiitLive"><div class="hiit-phase" id="hiitPhL">ÇALIŞMA</div><div class="hiit-cd" id="hiitCd">0:40</div><div class="hiit-round" id="hiitRndL">Round 1/${h.rounds}</div></div>
     <button class="hiit-start-btn" id="hiitBtn" onclick="toggleHIIT(${di})">▶ BAŞLAT</button>
+    ${canEdit() ? (isDayDoneThisWeek(day.name,di)
+      ? `<button class="finish-day-btn" onclick="confirmUnfinishDay(${di})" style="width:100%;margin-top:10px;background:rgba(52,211,153,.15);border-color:rgba(52,211,153,.3);color:#34d399" title="Tamamlanmayı kaldır">✓ Tamamlandı</button>`
+      : `<button class="finish-day-btn" style="width:100%;margin-top:10px" onclick="finishHiitDay(${di})">🏁 Günü Tamamla</button>`) : ''}
     <div style="margin-top:10px"><textarea rows="2" style="width:100%;background:var(--surface2);border:1px solid rgba(255,92,56,.1);border-radius:6px;padding:8px 10px;color:var(--text);font-size:11px;outline:none;resize:none;font-style:italic" placeholder="HIIT notun..."></textarea></div>
   </div></div>`;
 }
 
+async function finishHiitDay(di){
+  const day=effectiveDay(di), uid=activeProfile()?.id;
+  if(!day || !uid || blockFutureWeek() || isDayDoneThisWeek(day.name,di)) return;
+  const h=day.hiit||{work:40,rest:20,rounds:8};
+  if(!confirm(`"${day.name}" tamamlandı olarak kaydedilsin mi?`)) return;
+  if(hiitRunning){ hiitRunning=false; clearInterval(hiitIv); }
+  const {error}=await insertSessionLog({user_id:uid, day_name:day.name, sets_done:h.rounds, volume:0, duration_sec:(h.work+(h.rest||0))*h.rounds, logged_at:dateForDayIndex(di, curDayOffset).toISOString()});
+  if(error){ alert('Kaydedilemedi: '+error.message); return; }
+  await loadSessionLogs(uid);
+  renderWeekGrid();
+  await renderDayContent(di);
+  showSuccessToast(`✅ ${day.name} tamamlandı!`);
+}
+
 function toggleHIIT(di){
-  const h=activeProgram()[di].hiit||{work:40,rest:20,rounds:8};
+  const h=effectiveDay(di).hiit||{work:40,rest:20,rounds:8};
   if(!hiitRunning){hiitRunning=true;hiitPhase='work';hiitRound=1;hiitSecs=h.work;document.getElementById('hiitLive')?.classList.add('show');document.getElementById('hiitBtn').textContent='■ DURDUR';hiitIv=setInterval(()=>tickH(h),1000);tickH(h);}
   else{hiitRunning=false;clearInterval(hiitIv);document.getElementById('hiitLive')?.classList.remove('show');document.getElementById('hiitBtn').textContent='▶ BAŞLAT';}
 }
@@ -5666,14 +6212,14 @@ function renderAmrapDay(el,day,di,isOverride){
   const exRows=(a.exercises||[]).map((ex,ei)=>`
     <div class="amrap-ex-row">
       ${editMode&&canEditHere?`
-        <input class="edit-input" style="flex:1" value="${ex.name}" onchange="activeProgram()[${di}].amrap.exercises[${ei}].name=this.value;saveProgram(activeProfile().id)">
-        <input class="edit-input" type="number" min="1" style="width:56px;text-align:center" value="${ex.reps}" onchange="activeProgram()[${di}].amrap.exercises[${ei}].reps=parseInt(this.value)||1;saveProgram(activeProfile().id)">
+        <input class="edit-input" style="flex:1" value="${escapeHtml(ex.name)}" onchange="activeProgram()[${di}].amrap.exercises[${ei}].name=this.value;saveProgram(activeProfile().id)">
+        <input class="edit-input" type="number" min="1" style="width:56px;text-align:center" value="${escapeHtml(ex.reps)}" onchange="activeProgram()[${di}].amrap.exercises[${ei}].reps=parseInt(this.value)||1;saveProgram(activeProfile().id)">
         <button class="del-btn" onclick="delAmrapEx(${di},${ei})">✕</button>
-      `:`<div class="n">${ex.name}</div><div class="r">${ex.reps}</div>`}
+      `:`<div class="n">${escapeHtml(ex.name)}</div><div class="r">${escapeHtml(ex.reps)}</div>`}
     </div>`).join('');
   const isDone=isDayDoneThisWeek(day.name,di);
   el.innerHTML=`<div class="day-head-row">
-    <input class="day-head-title" value="${day.name}" ${canEditHere&&editMode?'':'readonly'} onchange="activeProgram()[${di}].name=this.value;saveProgram(activeProfile().id);renderWeekGrid()">
+    <input class="day-head-title" value="${escapeHtml(day.name)}" ${canEditHere&&editMode?'':'readonly'} onchange="activeProgram()[${di}].name=this.value;saveProgram(activeProfile().id);renderWeekGrid()">
     ${overrideBadge}
     ${canEditHere?`<button class="btn btn-outline btn-sm" onclick="toggleEdit()" style="${editMode?'border-color:var(--acc4);color:var(--acc4)':''}">${editMode?'✓ Bitti':'✏️ Düzenle'}</button>`:''}
     ${canEdit()?`<button class="btn btn-outline btn-sm" onclick="showDayMenu(${di},this)" title="Gün seçenekleri">⋯</button>`:''}
@@ -5683,7 +6229,7 @@ function renderAmrapDay(el,day,di,isOverride){
     }
   </div>
   <div class="amrap-card">
-    <div class="amrap-head"><h3>🏆 ${day.name}</h3><span style="font-size:10px;color:var(--muted)">${day.day} · AMRAP</span></div>
+    <div class="amrap-head"><h3>🏆 ${escapeHtml(day.name)}</h3><span style="font-size:10px;color:var(--muted)">${day.day} · AMRAP</span></div>
     <div class="amrap-body">
       ${editMode&&canEditHere?`<div class="amrap-cap-row">Zaman Sınırı: <input type="number" min="1" value="${Math.round(cap/60)}" onchange="updateAmrapCap(${di},this.value)"> dk</div>`:`<div class="amrap-cap-row">Zaman Sınırı: ${Math.round(cap/60)} dk</div>`}
       <div class="amrap-timer-wrap"><div class="amrap-cd" id="amrapCd">${m0}:${s0.toString().padStart(2,'0')}</div></div>
@@ -5774,8 +6320,8 @@ function updateAmrapScoreUI(){
 
 // Manuel "Antrenmanı Tamamla" - sure dolmadan erken bitirmek icin onay modali.
 function confirmFinishAmrap(di){
-  const day=activeProgram()[di];
-  if(!day) return;
+  const day=effectiveDay(di);
+  if(!day || blockFutureWeek()) return;
   if(amrapRunning){ amrapRunning=false; clearInterval(amrapIv); persistAmrapCurrent(); }
   const totalReps=amrapRounds*amrapTotalRepsPerRound(day)+amrapExtra;
   document.getElementById('finishModal')?.remove();
@@ -5784,7 +6330,7 @@ function confirmFinishAmrap(di){
   modal.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.8);display:flex;align-items:center;justify-content:center;z-index:500;padding:20px';
   modal.innerHTML=`<div style="background:var(--surface);border:1px solid var(--acc-border);border-radius:16px;padding:24px;max-width:340px;width:100%;text-align:center">
     <div style="font-size:36px;margin-bottom:12px">🏆</div>
-    <h3 style="font-family:'Inter',sans-serif;font-weight:700;font-size:22px;letter-spacing:.5px;margin-bottom:6px">${day.name}</h3>
+    <h3 style="font-family:'Inter',sans-serif;font-weight:700;font-size:22px;letter-spacing:.5px;margin-bottom:6px">${escapeHtml(day.name)}</h3>
     <p style="font-size:12px;color:var(--text-muted);margin-bottom:16px">${amrapRounds} round + ${amrapExtra} tekrar · toplam ${totalReps} tekrar</p>
     <p style="font-size:11px;color:var(--acc);margin-bottom:20px">Bu antrenmanı tamamlamak istediğine emin misin?</p>
     <div style="display:flex;gap:8px">
@@ -5801,8 +6347,8 @@ function confirmFinishAmrap(di){
 // gelmiyor ama ayni sutunlar yeniden kullaniliyor), onceki en iyi sonuçla
 // karsilastirip analizini gosterir, ilerleme kaydini temizler.
 async function finishAmrapDay(di){
-  const day=activeProgram()[di], uid=activeProfile()?.id;
-  if(!day||!uid) return;
+  const day=effectiveDay(di), uid=activeProfile()?.id;
+  if(!day||!uid||blockFutureWeek()) return;
   const a=day.amrap||{timeCapSec:1200,exercises:[]};
   const cap=a.timeCapSec||1200;
   const elapsedSec=Math.max(0, cap-Math.max(0,amrapSecs));
@@ -5826,7 +6372,7 @@ function showAmrapAnalysis(dayName, rounds, extra, totalReps, elapsedSec, prevBe
   const toast=document.createElement('div');
   toast.id='finishToast';
   toast.style.cssText='position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid var(--acc-border);border-radius:12px;padding:12px 20px;display:flex;flex-direction:column;align-items:center;gap:4px;z-index:500;max-width:90vw;text-align:center;box-shadow:0 8px 32px rgba(0,0,0,.5)';
-  toast.innerHTML=`<span style="font-size:13px">🏆 <strong>${dayName}</strong> tamamlandı!</span>
+  toast.innerHTML=`<span style="font-size:13px">🏆 <strong>${escapeHtml(dayName)}</strong> tamamlandı!</span>
     <span style="font-size:11px;color:var(--text-muted)">${rounds} round + ${extra} tekrar · toplam ${totalReps} tekrar · ⏱ ${fmtDuration(elapsedSec)}${cmp}</span>
     <button onclick="undoFinish('${logId}')" style="margin-top:4px;background:rgba(255,92,56,.1);border:1px solid rgba(255,92,56,.2);color:#ff5c38;border-radius:8px;padding:4px 10px;font-size:11px;cursor:pointer">Geri Al</button>`;
   document.body.appendChild(toast);
@@ -6162,7 +6708,7 @@ async function renderFavoritePr(uid){
   const el = document.getElementById('favoritePrCard');
   if(!el) return;
   if(!uid){ el.innerHTML='<div class="empty-state">Henüz yeterli veri yok.</div>'; return; }
-  const {data, error} = await sb.from('set_history').select('exercise_name,weight,reps,logged_at').eq('user_id', uid).order('logged_at', {ascending:true});
+  const {data, error} = await sb.from('set_history').select('exercise_name,weight,reps,logged_at').eq('user_id', uid).gt('weight',0).order('logged_at', {ascending:true});
   if(error || !data || !data.length){ el.innerHTML='<div class="empty-state">Henüz yeterli veri yok.</div>'; return; }
   const byEx = {};
   data.forEach(r=>{ (byEx[r.exercise_name] ||= []).push(r); });
@@ -6180,7 +6726,7 @@ async function renderFavoritePr(uid){
   });
   el.innerHTML = best
     ? `<div class="pr-item">
-        <div class="pr-ex">${best.name}</div>
+        <div class="pr-ex">${escapeHtml(best.name)}</div>
         <div class="pr-v" style="font-size:14px">${best.firstWeight} kg → ${best.lastWeight} kg</div>
         <div class="pr-d" style="color:var(--acc4)">🏆 En İyi Gelişim</div>
       </div>`
@@ -6261,7 +6807,7 @@ async function renderStats(){
   // PRs from set cache
   const prs=computePersonalRecords(p?.id);
   const keys=Object.keys(prs);
-  document.getElementById('prList').innerHTML=keys.length?keys.map(n=>`<div class="pr-item"><div class="pr-ex">${n}</div><div class="pr-v">${prs[n].w} kg</div><div class="pr-d">${prs[n].d}</div><button onclick="clearPersonalRecordEntry('${prs[n].k}','${n.replace(/'/g,"\\'")}')" title="Yanlış/hatalı bir ağırlıksa bu rekoru sil" style="background:none;border:none;color:var(--text-muted);font-size:13px;cursor:pointer;margin-left:8px;flex-shrink:0">🗑</button></div>`).join(''):'<div class="empty-state">Henüz ağırlık girilmedi.</div>';
+  document.getElementById('prList').innerHTML=keys.length?keys.map(n=>`<div class="pr-item"><div class="pr-ex">${escapeHtml(n)}</div><div class="pr-v">${prs[n].w} kg</div><div class="pr-d">${prs[n].d}</div><button onclick="clearPersonalRecordEntry('${prs[n].k}',${jsArg(n)})" title="Yanlış/hatalı bir ağırlıksa bu rekoru sil" style="background:none;border:none;color:var(--text-muted);font-size:13px;cursor:pointer;margin-left:8px;flex-shrink:0">🗑</button></div>`).join(''):'<div class="empty-state">Henüz ağırlık girilmedi.</div>';
   await renderFavoritePr(uid);
   await renderSuppStreakCard(uid);
   // Egzersiz bazli ortalama RIR - ayni setCache uzerinden (bkz. yukaridaki
@@ -6286,7 +6832,7 @@ async function renderStats(){
     let hint='ort. RIR',hintColor='var(--text-muted)';
     if(avg>=3){hint='💪 Ağırlığı artır';hintColor='var(--success)';}
     else if(avg<=0.5){hint='⚠️ Ağırlığı düşür veya dinlen';hintColor='var(--danger)';}
-    return `<div class="pr-item"><div class="pr-ex">${n}</div><div class="pr-v" style="font-size:15px">${avgR}</div><div class="pr-d" style="color:${hintColor}">${hint}</div></div>`;
+    return `<div class="pr-item"><div class="pr-ex">${escapeHtml(n)}</div><div class="pr-v" style="font-size:15px">${avgR}</div><div class="pr-d" style="color:${hintColor}">${hint}</div></div>`;
   }).join(''):'<div class="empty-state">Henüz RIR verisi yok.</div>';
   renderStatsResetCard();
 }
@@ -6479,7 +7025,7 @@ async function renderSuppStreakCard(uid){
     while(dates.has(localDateStr(cursor))){ streak++; cursor.setDate(cursor.getDate()-1); }
     const streakTxt = streak>0 ? `🔥 ${streak} gündür` : 'Henüz başlamadı';
     return `<div class="pr-item">
-      <div class="pr-ex">${s.name}${s.dose?` <span style="color:var(--text-muted);font-weight:400">· ${s.dose}</span>`:''}</div>
+      <div class="pr-ex">${escapeHtml(s.name)}${s.dose?` <span style="color:var(--text-muted);font-weight:400">· ${escapeHtml(s.dose)}</span>`:''}</div>
       <div class="pr-v" style="font-size:14px;color:${streak>0?'var(--acc)':'var(--text-muted)'}">${streakTxt}</div>
       <div class="pr-d">toplam ${total} gün</div>
     </div>`;
@@ -6540,7 +7086,7 @@ function filterSuppSuggestions(q){
   }
   if(!items.length){ dd.style.display='none'; return; }
   dd.style.display='block';
-  dd.innerHTML = items.map(s=>`<div onclick="pickSuppSuggestion('${s.replace(/'/g,"\\'")}')" style="padding:8px 10px;cursor:pointer;font-size:12px;border-bottom:1px solid rgba(255,255,255,.05)" onmouseover="this.style.background='rgba(232,93,4,.08)'" onmouseout="this.style.background='none'">${s}</div>`).join('');
+  dd.innerHTML = items.map(s=>`<div onclick="pickSuppSuggestion(${jsArg(s)})" style="padding:8px 10px;cursor:pointer;font-size:12px;border-bottom:1px solid rgba(255,255,255,.05)" onmouseover="this.style.background='rgba(232,93,4,.08)'" onmouseout="this.style.background='none'">${s}</div>`).join('');
 }
 function hideSuppSuggestions(){ const dd=document.getElementById('suppSuggDropdown'); if(dd) dd.style.display='none'; }
 function pickSuppSuggestion(name){
@@ -6584,8 +7130,8 @@ function renderSuppCard(p){
     const t = SUPP_TIMINGS.find(x=>x.id===s.timing) || SUPP_TIMINGS[0];
     return `<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid rgba(255,255,255,.06)">
       <div style="flex:1;min-width:0">
-        <div style="font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${s.name}</div>
-        ${s.dose?`<div style="font-size:10px;color:var(--muted)">${s.dose}</div>`:''}
+        <div style="font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(s.name)}</div>
+        ${s.dose?`<div style="font-size:10px;color:var(--muted)">${escapeHtml(s.dose)}</div>`:''}
       </div>
       <span style="font-size:9px;padding:3px 8px;border-radius:8px;background:${t.color};color:#0c0c0c;font-weight:600;white-space:nowrap">${t.label}</span>
       <button onclick="deleteSupplement('${s.id}')" style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:13px;padding:2px">✕</button>
@@ -6620,7 +7166,7 @@ async function renderSuppTrackCard(uid){
     return `<div onclick="toggleSuppTaken('${s.id}','${dateStr}',${taken})" style="display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid rgba(255,255,255,.06);cursor:pointer">
       <div style="width:22px;height:22px;border-radius:6px;border:2px solid ${taken?'#34d399':'var(--border-strong)'};background:${taken?'#34d399':'none'};display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:13px;color:#0c0c0c">${taken?'✓':''}</div>
       <div style="flex:1;min-width:0">
-        <div style="font-size:12px;font-weight:600;${taken?'color:var(--muted);text-decoration:line-through':''}">${s.name}${s.dose?` <span style="color:var(--muted);font-weight:400">· ${s.dose}</span>`:''}</div>
+        <div style="font-size:12px;font-weight:600;${taken?'color:var(--muted);text-decoration:line-through':''}">${escapeHtml(s.name)}${s.dose?` <span style="color:var(--muted);font-weight:400">· ${escapeHtml(s.dose)}</span>`:''}</div>
       </div>
       <span style="font-size:9px;padding:3px 8px;border-radius:8px;background:${t.color};color:#0c0c0c;font-weight:600;white-space:nowrap">${t.label}</span>
     </div>`;
@@ -6688,6 +7234,12 @@ async function renderNutrition(){
   const nd=await loadNutrition(uid,curNutDate);
   const dt=new Date(curNutDate);
   document.getElementById('nutDateLbl').textContent=dt.toLocaleDateString('tr-TR',{weekday:'short',day:'numeric',month:'short'});
+  if(nd._loadFailed){
+    // Sıfırlar göstermek "hiçbir şey yemedin" demek olur.
+    ['macroRow','targetRow','mealsList','coachCardNutrition','nutSummaryPill'].forEach(id=>{ const el=document.getElementById(id); if(el) el.innerHTML=''; });
+    document.getElementById('calTotal').innerHTML='<div class="empty-state" style="width:100%">Bu günün kayıtları yüklenemedi. Kayıtların duruyor.<br><button class="btn btn-acc" style="margin-top:12px" onclick="renderNutrition()">Tekrar dene</button></div>';
+    return;
+  }
   let tk=0,tp=0,tc=0,tf=0;
   nd.meals?.forEach(m=>m.foods?.forEach(f=>{tk+=parseFloat(f.kcal||0);tp+=parseFloat(f.protein||0);tc+=parseFloat(f.carb||0);tf+=parseFloat(f.fat||0);}));
   tk=Math.round(tk);tp=Math.round(tp);tc=Math.round(tc);tf=Math.round(tf);
@@ -6725,11 +7277,12 @@ async function calcMacros(){
   // hedef kilo) kullan - yas/boy/cinsiyet/hedef kilo eksikse eski kaba
   // w*carpan tahminine dus.
   const preciseKcal=computeGoalCalorieTarget(p);
-  const kcal=preciseKcal || (goalId?.includes('ver')?Math.round(w*28):goalId?.includes('kas')||goalId?.includes('al')?Math.round(w*35):Math.round(w*30));
+  const kcal=preciseKcal || (goalId?.includes('ver')&&!deficitBlock(p,p?.target_weight)?Math.round(w*28):goalId?.includes('kas')||goalId?.includes('al')?Math.round(w*35):Math.round(w*30));
   const carb=Math.round(Math.max(0,(kcal-protein*4-fat*9)/4));
   const uid=p?.id;const nd=await loadNutrition(uid,curNutDate);nd.targets={kcal,protein,carb,fat};saveNutrition(uid,curNutDate);renderNutrition();
   const src=preciseKcal?' (BMR + aktivite + hedef kiloya göre)':' (yaş/boy/cinsiyet/hedef kilo eksik, kaba tahmin)';
-  alert(`Hedefler güncellendi!\n${kcal} kcal · ${protein}g protein · ${carb}g karb · ${fat}g yağ${src}`);
+  const block=p?.target_weight<p?.weight?deficitBlock(p,p.target_weight):null;
+  alert(`Hedefler güncellendi!\n${kcal} kcal · ${protein}g protein · ${carb}g karb · ${fat}g yağ${src}${block?'\n\n'+block.text:''}`);
 }
 
 function renderMeals(nd){
@@ -6740,7 +7293,7 @@ function renderMeals(nd){
     meal.foods?.forEach(f=>{mc+=parseFloat(f.kcal||0);mp+=parseFloat(f.protein||0);mcb+=parseFloat(f.carb||0);mf+=parseFloat(f.fat||0);});
     const foods=(meal.foods||[]).map((f,fi)=>`<div class="food-row">
       <div style="position:relative;z-index:100">
-        <input class="food-inp" placeholder="Yemek ara..." value="${f.name||''}" 
+        <input class="food-inp" placeholder="Yemek ara..." value="${escapeHtml(f.name||'')}" 
           id="finp_${mi}_${fi}"
           oninput="filterFoodSugg(this.value,${mi},${fi})"
           onchange="updFood(${mi},${fi},'name',this.value)"
@@ -6767,7 +7320,7 @@ function renderMeals(nd){
     return `<div class="meal-card${meal.open?' open':''}">
       <div class="meal-head" onclick="toggleMeal(${mi})">
         <input class="meal-time-inp" value="${meal.time||''}" placeholder="00:00" onclick="event.stopPropagation()" onchange="updMeal(${mi},'time',this.value)">
-        <input class="meal-name-inp" placeholder="Öğün adı..." value="${meal.name||''}" onclick="event.stopPropagation()" onchange="updMeal(${mi},'name',this.value)">
+        <input class="meal-name-inp" placeholder="Öğün adı..." value="${escapeHtml(meal.name||'')}" onclick="event.stopPropagation()" onchange="updMeal(${mi},'name',this.value)">
         <button class="del-btn" onclick="event.stopPropagation();delMeal(${mi})">🗑</button>
         <div class="meal-cals" id="meal_kcal_${mi}">${Math.round(mc)} kcal</div>
         <div class="meal-arr">⌄</div>
@@ -7046,7 +7599,7 @@ function foodFromAiResult(f){
     food._carbPer1=(parseFloat(f.carb)||0)/amt;
     food._fatPer1=(parseFloat(f.fat)||0)/amt;
   }
-  return food;
+  return cleanJson(food);
 }
 async function analyzeFoodPhoto(input, targetMealIdx){
   const file=input.files[0];
@@ -7394,7 +7947,7 @@ async function loadSavedSplits(userId){
     const {data, error} = await sb.from('saved_splits').select('*').eq('user_id', userId).order('created_at', {ascending:false});
     if(error) throw error;
     if(data){
-      savedSplits = data.map(r=>({id:r.id, name:r.name, createdAt:r.created_at, schedule:r.schedule}));
+      savedSplits = data.map(r=>({id:r.id, name:r.name, createdAt:r.created_at, schedule:cleanJson(r.schedule)}));
       saveSavedSplitsLocal(savedSplits);
     }
   }catch(e){ console.error('saved_splits Supabase okuma hatası (scripts/saved-splits-table.sql çalıştırılmamış olabilir), localStorage kullanılıyor:', e); }
@@ -7446,9 +7999,7 @@ async function doApplySavedSplit(split, startIdx){
   const p = activeProfile();
   if(!p) return;
   const todayIdx = new Date().getDay()===0?6:new Date().getDay()-1;
-  programs[p.id] = rotateScheduleToStartDay(split.schedule, startIdx, todayIdx);
-  delete altPrograms[p.id];
-  await saveProgram(p.id);
+  if(!(await replaceProgram(p.id, rotateScheduleToStartDay(split.schedule, startIdx, todayIdx)))) return;
   curDay = todayIdx;
   curDayOffset = 0;
   showScreen('workout', navBtnFor('workout'));
@@ -7462,11 +8013,11 @@ async function doApplySavedSplit(split, startIdx){
 
 function renderWoSplit(el){
   const cards = POPULAR_SPLITS.map(s=>`<button class="wo-split-pick" onclick="showPopularSplitDetail('${s.id}')">
-    <div class="n">${s.name} <span style="color:var(--muted);font-weight:400;font-size:11px">· ${s.days} gün</span></div>
-    <div class="d">${s.tagline}</div>
+    <div class="n">${escapeHtml(s.name)} <span style="color:var(--muted);font-weight:400;font-size:11px">· ${s.days} gün</span></div>
+    <div class="d">${escapeHtml(s.tagline)}</div>
   </button>`).join('');
   const savedCards = savedSplits.map(s=>`<button class="wo-split-pick" style="position:relative" onclick="showSavedSplitDetail('${s.id}')">
-    <div class="n">💾 ${s.name}</div>
+    <div class="n">💾 ${escapeHtml(s.name)}</div>
     <div class="d">${new Date(s.createdAt).toLocaleDateString('tr-TR')} tarihinde kaydedildi</div>
     <span onclick="deleteSavedSplit('${s.id}', event)" style="position:absolute;top:10px;right:10px;color:#ff5c38;font-size:14px;cursor:pointer;padding:4px" title="Sil">🗑</span>
   </button>`).join('');
@@ -7844,8 +8395,8 @@ function openMuscleExercisePicker(groupId){
       <div style="display:flex;align-items:center;gap:10px;min-width:0">
         ${ex.tier?`<span style="flex-shrink:0;width:22px;height:22px;border-radius:6px;background:${EXERCISE_TIER_COLORS[ex.tier]};color:#141414;font-size:12px;font-weight:800;display:flex;align-items:center;justify-content:center">${ex.tier}</span>`:''}
         <div style="min-width:0">
-          <div style="font-size:13px;font-weight:600">${ex.name}${ex._custom?' <span style="color:var(--acc);font-size:10px">· Senin</span>':''}</div>
-          <div style="font-size:10px;color:var(--muted);margin-top:2px">${ex.muscle||''} · ${ex.sets||3}×${ex.reps||'10-12'}</div>
+          <div style="font-size:13px;font-weight:600">${escapeHtml(ex.name)}${ex._custom?' <span style="color:var(--acc);font-size:10px">· Senin</span>':''}</div>
+          <div style="font-size:10px;color:var(--muted);margin-top:2px">${escapeHtml(ex.muscle||'')} · ${ex.sets||3}×${escapeHtml(ex.reps||'10-12')}</div>
           ${addedHtml}
         </div>
       </div>
@@ -7890,7 +8441,7 @@ function showMfBuilderSchemeModal(){
   const modal = document.createElement('div');
   modal.id = 'mfSchemeModal';
   modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;z-index:900;padding:16px';
-  modal.innerHTML = `<div style="background:#141414;border:1px solid rgba(232,93,4,.25);border-radius:16px;padding:22px;max-width:360px;width:100%">
+  modal.innerHTML = `<div style="background:var(--surface);border:1px solid rgba(232,93,4,.25);border-radius:16px;padding:22px;max-width:360px;width:100%">
     <h3 style="font-size:16px;font-weight:700;margin-bottom:6px">Bu split'i nasıl çalışacaksın?</h3>
     <p style="font-size:11px;color:var(--muted);margin-bottom:14px;line-height:1.5">Eklediğin HER hareket bu şemayla kurulacak - istersen sonra ekranın üstündeki rozetten değiştirebilirsin.</p>
     <button class="btn btn-outline btn-sm" style="width:100%;margin-bottom:8px;text-align:left" onclick="chooseMfBuilderScheme('standard')">📋 Standart <span style="color:var(--muted);font-weight:400">(set/tekrarı kendin gireceksin)</span></button>
@@ -7934,14 +8485,14 @@ function showMuscleFirstDayPicker(ex){
   const trainingDays = _woSchedule.map((d,i)=>({d,i})).filter(x=>x.d.type!=='rest');
   if(!trainingDays.length){ alert('Önce en az bir antrenman günü olmalı.'); return; }
   window._mfPendingExercise = ex;
-  const opts = trainingDays.map(({d,i})=>`<button class="btn btn-outline btn-sm" style="width:100%;margin-bottom:6px;text-align:left;justify-content:flex-start" onclick="addMuscleFirstExerciseToDay(${i})">${d.day} · ${d.name} <span style="color:var(--muted)">(${(d.exercises||[]).length} hareket)</span></button>`).join('');
+  const opts = trainingDays.map(({d,i})=>`<button class="btn btn-outline btn-sm" style="width:100%;margin-bottom:6px;text-align:left;justify-content:flex-start" onclick="addMuscleFirstExerciseToDay(${i})">${d.day} · ${escapeHtml(d.name)} <span style="color:var(--muted)">(${(d.exercises||[]).length} hareket)</span></button>`).join('');
   const modal = document.createElement('div');
   modal.id = 'mfDayModal';
   modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;z-index:850;padding:16px';
   modal.onclick = (e)=>{ if(e.target===modal) modal.remove(); };
-  modal.innerHTML = `<div style="background:#141414;border:1px solid rgba(232,93,4,.25);border-radius:16px;padding:20px;max-width:360px;width:100%;max-height:80vh;overflow-y:auto">
+  modal.innerHTML = `<div style="background:var(--surface);border:1px solid rgba(232,93,4,.25);border-radius:16px;padding:20px;max-width:360px;width:100%;max-height:80vh;overflow-y:auto">
     <h3 style="font-size:16px;font-weight:700;margin-bottom:4px">Hangi güne eklensin?</h3>
-    <p style="font-size:11px;color:var(--muted);margin-bottom:12px">${ex.name}</p>
+    <p style="font-size:11px;color:var(--muted);margin-bottom:12px">${escapeHtml(ex.name)}</p>
     ${opts}
     <button class="btn btn-outline btn-sm" style="width:100%;margin-top:4px" onclick="document.getElementById('mfDayModal').remove()">İptal</button>
   </div>`;
@@ -7985,12 +8536,12 @@ function showApplySplitDayPicker(schedule, label, onConfirm){
   const todayIdx = new Date().getDay()===0?6:new Date().getDay()-1;
   const todayName = CUSTOM_SPLIT_WEEK_DAYS[todayIdx];
   _applySplitDayCallback = onConfirm;
-  const opts = schedule.map((d,i)=>`<button class="btn btn-outline btn-sm" style="width:100%;margin-bottom:6px;text-align:left;justify-content:flex-start" onclick="confirmApplySplitDay(${i})">${d.name}${d.type==='rest'?' <span style="color:var(--muted)">(Dinlenme)</span>':''}</button>`).join('');
+  const opts = schedule.map((d,i)=>`<button class="btn btn-outline btn-sm" style="width:100%;margin-bottom:6px;text-align:left;justify-content:flex-start" onclick="confirmApplySplitDay(${i})">${escapeHtml(d.name)}${d.type==='rest'?' <span style="color:var(--muted)">(Dinlenme)</span>':''}</button>`).join('');
   const modal=document.createElement('div');
   modal.id='applySplitDayModal';
   modal.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;z-index:700;padding:16px;overflow-y:auto';
-  modal.innerHTML = `<div style="background:#141414;border:1px solid rgba(232,93,4,.2);border-radius:16px;padding:22px;max-width:380px;width:100%;max-height:88vh;overflow-y:auto">
-    <h3 style="font-family:'Inter',sans-serif;font-weight:700;font-size:18px;margin-bottom:6px">🚀 ${label} Uygula</h3>
+  modal.innerHTML = `<div style="background:var(--surface);border:1px solid rgba(232,93,4,.2);border-radius:16px;padding:22px;max-width:380px;width:100%;max-height:88vh;overflow-y:auto">
+    <h3 style="font-family:'Inter',sans-serif;font-weight:700;font-size:18px;margin-bottom:6px">🚀 ${escapeHtml(label)} Uygula</h3>
     <p style="font-size:12px;color:var(--muted);margin-bottom:14px;line-height:1.5">Bugün <b style="color:var(--text)">${todayName}</b>. Programdaki hangi gün bugün olsun? Mevcut programın silinip bununla değiştirilecek.</p>
     ${opts}
     <button class="btn btn-outline btn-sm" style="width:100%;margin-top:6px" onclick="document.getElementById('applySplitDayModal').remove()">İptal</button>
@@ -8011,9 +8562,7 @@ async function doApplyCustomSplit(startIdx){
   const p = activeProfile();
   if(!_woSchedule || !p) return;
   const todayIdx = new Date().getDay()===0?6:new Date().getDay()-1;
-  programs[p.id] = rotateScheduleToStartDay(_woSchedule, startIdx, todayIdx);
-  delete altPrograms[p.id];
-  await saveProgram(p.id);
+  if(!(await replaceProgram(p.id, rotateScheduleToStartDay(_woSchedule, startIdx, todayIdx)))) return;
   curDay = todayIdx;
   curDayOffset = 0;
   showScreen('workout', navBtnFor('workout'));
@@ -8087,14 +8636,14 @@ function renderWoWeekTable(){
       : `<div class="d">${(day.day||'').substring(0,3)}</div>`;
     return `<div class="wo-week-row${isRest?' rest':''}" ${isRest?'':`onclick="showWoDayDetail(${i})"`}>
       ${dayCell}
-      <div class="n">${day.name}</div>
+      <div class="n">${escapeHtml(day.name)}</div>
       <div class="t">${typeLabel}</div>
       <div class="c">${count}</div>
       ${isRest?'':'<div class="arr">›</div>'}
     </div>`;
   }).join('');
   const altToggle = _woSplitMeta?.altSchedule ? `<button class="btn btn-outline btn-sm" style="margin-bottom:10px" onclick="toggleWoAltPreview()">🔁 ${_woShowAlt?'Hafta A\'yı Gör':'Hafta B\'yi Gör'} <span style="color:var(--muted);font-weight:400">(şu an: Hafta ${_woShowAlt?'B':'A'})</span></button>` : '';
-  const header = _woSplitMeta ? `<h3 style="font-family:'Inter',sans-serif;font-weight:700;font-size:24px;letter-spacing:.5px">${_woSplitMeta.name}</h3><p style="font-size:11px;color:var(--muted);margin:4px 0 14px;line-height:1.6">${_woSplitMeta.tagline}</p>${altToggle}` : '';
+  const header = _woSplitMeta ? `<h3 style="font-family:'Inter',sans-serif;font-weight:700;font-size:24px;letter-spacing:.5px">${escapeHtml(_woSplitMeta.name)}</h3><p style="font-size:11px;color:var(--muted);margin:4px 0 14px;line-height:1.6">${escapeHtml(_woSplitMeta.tagline)}</p>${altToggle}` : '';
   const applyAction = _woSplitMeta?.isCustom ? 'applyCustomSplit()' : _woSplitMeta?.savedSplitId ? `applySavedSplit('${_woSplitMeta.savedSplitId}')` : `applyPopularSplit('${_woSplitMeta?.id}')`;
   const applyBtn = _woSplitMeta && canEdit() ? `<button class="btn btn-acc" style="width:100%;margin-top:12px" onclick="${applyAction}">🚀 Bu Split'i Uygula</button>` : '';
   const analyzeBtn = `<button class="btn btn-outline btn-sm" style="width:100%;margin-top:12px" onclick="showProgramMuscleAnalysis()">📊 Analizi Gör</button>`;
@@ -8133,7 +8682,7 @@ function showWoRowDayPicker(i){
   modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;z-index:900;padding:16px';
   modal.onclick = (e)=>{ if(e.target===modal) modal.remove(); };
   const opts = CUSTOM_SPLIT_WEEK_DAYS.map((d,idx)=>`<button class="btn ${idx===i?'btn-acc':'btn-outline'} btn-sm" style="width:100%;margin-bottom:6px;text-align:left" onclick="${isDraft?`changeDayFromSavedSplitTable(${i},'${d}')`:`changeDayFromWoWeekTable(${i},'${d}')`}">${d}${idx===i?' (şu an burada)':''}</button>`).join('');
-  modal.innerHTML = `<div style="background:#141414;border:1px solid rgba(232,93,4,.25);border-radius:16px;padding:20px;max-width:320px;width:100%;max-height:80vh;overflow-y:auto">
+  modal.innerHTML = `<div style="background:var(--surface);border:1px solid rgba(232,93,4,.25);border-radius:16px;padding:20px;max-width:320px;width:100%;max-height:80vh;overflow-y:auto">
     <h3 style="font-size:15px;font-weight:700;margin-bottom:6px">Bu gün hangi güne taşınsın?</h3>
     <p style="font-size:11px;color:var(--muted);margin-bottom:12px;line-height:1.5">Farklı bir gün seçersen aradaki günler (dinlenme günleri dahil) otomatik kayar.</p>
     ${opts}
@@ -8192,7 +8741,7 @@ function showWoDayDetail(i){
   let exsHtml;
   if(day.type==='amrap'){
     const a=day.amrap||{timeCapSec:1200,exercises:[]};
-    exsHtml = (a.exercises||[]).map(ex=>`<div class="wo-ex-item"><div class="n">${ex.name}</div><div class="sr">${ex.reps} tekrar</div></div>`).join('') || '<div style="font-size:11px;color:var(--muted);padding:8px 0">Egzersiz yok</div>';
+    exsHtml = (a.exercises||[]).map(ex=>`<div class="wo-ex-item"><div class="n">${escapeHtml(ex.name)}</div><div class="sr">${escapeHtml(ex.reps)} tekrar</div></div>`).join('') || '<div style="font-size:11px;color:var(--muted);padding:8px 0">Egzersiz yok</div>';
   } else if(day.type==='hiit'||day.type==='cardio'){
     const h=day.hiit||{work:40,rest:20,rounds:8};
     exsHtml = `<div class="wo-ex-item"><div class="n">Çalışma ${h.work}sn / Dinlenme ${h.rest}sn</div><div class="sr">${h.rounds} round</div></div>`;
@@ -8200,9 +8749,9 @@ function showWoDayDetail(i){
     const exCount = (day.exercises||[]).length;
     exsHtml = (day.exercises||[]).map((ex,ei)=>{
       const srHtml = canEditPreview&&_woPreviewEditMode
-        ? `<input type="number" min="1" max="10" value="${ex.sets}" onchange="updateExSetsInPreview(${ei}, this.value)" style="width:38px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px;font-weight:700;text-align:center;padding:4px 2px">×${ex.reps}`
-        : `${ex.sets}×${ex.reps}`;
-      return `<div class="wo-ex-item"><div><div class="n">${ex.name}</div><div class="m">${ex.muscle||''}</div></div><div class="sr">${srHtml}</div>${canEditPreview&&_woPreviewEditMode?`<div style="display:flex;align-items:center">
+        ? `<input type="number" min="1" max="10" value="${ex.sets}" onchange="updateExSetsInPreview(${ei}, this.value)" style="width:38px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px;font-weight:700;text-align:center;padding:4px 2px">×${escapeHtml(ex.reps)}`
+        : `${ex.sets}×${escapeHtml(ex.reps)}`;
+      return `<div class="wo-ex-item"><div><div class="n">${escapeHtml(ex.name)}</div><div class="m">${escapeHtml(ex.muscle||'')}</div></div><div class="sr">${srHtml}</div>${canEditPreview&&_woPreviewEditMode?`<div style="display:flex;align-items:center">
       <button onclick="moveExInPreview(${ei},-1)" ${ei===0?'disabled style="opacity:.25"':''} style="background:none;border:none;color:var(--text-muted);font-size:14px;cursor:pointer;padding:2px 4px" title="Yukarı taşı">▲</button>
       <button onclick="moveExInPreview(${ei},1)" ${ei===exCount-1?'disabled style="opacity:.25"':''} style="background:none;border:none;color:var(--text-muted);font-size:14px;cursor:pointer;padding:2px 4px" title="Aşağı taşı">▼</button>
       <button onclick="delExFromPreview(${ei})" style="background:none;border:none;color:#ff5c38;font-size:15px;cursor:pointer;padding:2px 6px" title="Sil">🗑</button>
@@ -8234,7 +8783,7 @@ function showWoDayDetail(i){
   const changeSplitBtnDetail = (!_woSplitMeta && canEdit()) ? `<button class="btn btn-outline btn-sm" onclick="renderWoSplit(document.getElementById('woContent'))">🔁 Split'i Değiştir</button>` : '';
   el.innerHTML = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><button class="btn btn-outline btn-sm" onclick="renderWoWeekTable()">← Hafta</button>${editToggle}${changeSplitBtnDetail}</div>
     ${muscleLiveHtml}
-    <div class="wo-day-card"><h4>${day.name} <span>${day.day}${sub?' · '+sub:''}</span></h4>${exsHtml}</div>${addForm}`;
+    <div class="wo-day-card"><h4>${escapeHtml(day.name)} <span>${day.day}${sub?' · '+sub:''}</span></h4>${exsHtml}</div>${addForm}`;
 }
 
 // Kendi Split önizlemesinde (showWoDayDetail) hareket ekle/sil yaparken, ayrı
@@ -8562,10 +9111,8 @@ async function doApplyPopularSplit(split, startIdx){
   const p = activeProfile();
   if(!p) return;
   const todayIdx = new Date().getDay()===0?6:new Date().getDay()-1;
-  programs[p.id] = rotateScheduleToStartDay(split.schedule, startIdx, todayIdx);
-  if(split.altSchedule){ altPrograms[p.id] = rotateScheduleToStartDay(split.altSchedule, startIdx, todayIdx); }
-  else { delete altPrograms[p.id]; }
-  await saveProgram(p.id);
+  const alt = split.altSchedule ? rotateScheduleToStartDay(split.altSchedule, startIdx, todayIdx) : null;
+  if(!(await replaceProgram(p.id, rotateScheduleToStartDay(split.schedule, startIdx, todayIdx), alt))) return;
   curDay = todayIdx;
   curDayOffset = 0;
   showScreen('workout', navBtnFor('workout'));
@@ -8593,9 +9140,9 @@ function renderWoChallenge(el){
     <div style="font-size:18px;color:var(--acc)">▶</div>
   </div>`).join('');
   const cards = CHALLENGE_LIBRARY.map(c=>{
-    const exs = c.exercises.map(ex=>`<div class="wo-ex-item"><div class="n">${ex.name}</div><div class="sr">${ex.reps} tekrar</div></div>`).join('');
+    const exs = c.exercises.map(ex=>`<div class="wo-ex-item"><div class="n">${escapeHtml(ex.name)}</div><div class="sr">${escapeHtml(ex.reps)} tekrar</div></div>`).join('');
     return `<div class="wo-challenge-card">
-      <h3>🏆 ${c.name}</h3>
+      <h3>🏆 ${escapeHtml(c.name)}</h3>
       <div class="wo-challenge-meta">
         <span class="wo-challenge-pill">${c.format}</span>
         <span class="wo-challenge-pill">${Math.round(c.timeCapSec/60)} dk</span>
@@ -9123,7 +9670,7 @@ function buildEffectiveVolumeRowsHtml(result, settings, idPrefix, emptyMsg){
     const exHtml = exList.length ? exList.map(([n,s])=>{
       const parts=[]; if(s.direct) parts.push(s.direct+' direkt'); if(s.indirect) parts.push(s.indirect+' dolaylı');
       return `<div style="font-size:11px;color:var(--text-sub);padding:3px 0;display:flex;justify-content:space-between;gap:8px">
-        <span>• ${n}</span><span style="color:var(--text-muted);white-space:nowrap">${parts.join(' + ')}</span></div>`;
+        <span>• ${escapeHtml(n)}</span><span style="color:var(--text-muted);white-space:nowrap">${parts.join(' + ')}</span></div>`;
     }).join('') : '<div style="font-size:11px;color:var(--text-muted);padding:3px 0">Hareket bulunamadı</div>';
     const rowId=idPrefix+i;
     return `<div style="padding:8px 12px;background:rgba(232,93,4,.06);border:1px solid rgba(232,93,4,.18);border-radius:10px;margin-bottom:6px;cursor:pointer" onclick="const d=document.getElementById('${rowId}');d.style.display=d.style.display==='block'?'none':'block'">
@@ -9272,7 +9819,7 @@ function renderProgramMuscleAnalysis(){
   const attrsFor = m => `onclick="selectPmaMuscle('${groupOf[m]}')" style="cursor:pointer${_pmaSelected===groupOf[m]?';stroke:var(--text);stroke-width:1.6':''}"`;
   const front = bodySvg('front',140,colors,attrsFor);
   const back = bodySvg('back',140,colors,attrsFor);
-  const dayOptions = (_woSchedule||[]).map((d,i)=>`<option value="${i}" ${i===_pmaDayIdx?'selected':''} ${d.type==='rest'?'disabled':''}>${d.day?d.day+' · ':''}${d.name}${d.type==='rest'?' (Dinlenme)':''}</option>`).join('');
+  const dayOptions = (_woSchedule||[]).map((d,i)=>`<option value="${i}" ${i===_pmaDayIdx?'selected':''} ${d.type==='rest'?'disabled':''}>${d.day?d.day+' · ':''}${escapeHtml(d.name)}${d.type==='rest'?' (Dinlenme)':''}</option>`).join('');
   const dayPicker = _pmaMode==='daily' ? `<select onchange="setPmaDay(this.value)" style="width:100%;margin-bottom:12px;padding:8px;border-radius:8px;background:var(--surface2);border:1px solid var(--border);color:var(--text);font-size:12px">${dayOptions}</select>` : '';
   let detailHtml = '';
   if(_pmaSelected){
@@ -9346,12 +9893,12 @@ function renderWoExercises(el){
   const equipments = ['all', ...[...equipmentSet].sort((a,b)=>a.localeCompare(b,'tr'))];
   el.innerHTML = `
     <button class="btn btn-outline btn-sm" style="width:100%;margin-bottom:10px" onclick="openAddCustomExerciseModal()">➕ Kendi Hareketini Ekle</button>
-    <input type="text" class="wo-ex-search" id="woExSearch" placeholder="Hareket ara..." value="${_woExFilter.search}" oninput="_woExFilter.search=this.value;renderWoExerciseList()">
+    <input type="text" class="wo-ex-search" id="woExSearch" placeholder="Hareket ara..." value="${escapeHtml(_woExFilter.search)}" oninput="_woExFilter.search=this.value;renderWoExerciseList()">
     <div style="display:flex;gap:6px;overflow-x:auto;padding:10px 0 4px">
       ${bodyParts.map(r=>`<button class="wo-ex-chip${_woExFilter.bodyPart===r?' active':''}" onclick="_woExFilter.bodyPart='${r}';renderWoExerciseList()">${r==='all'?'Tüm Bölgeler':r}</button>`).join('')}
     </div>
     ${equipments.length>1?`<div style="display:flex;gap:6px;overflow-x:auto;padding:0 0 10px">
-      ${equipments.map(eq=>`<button class="wo-ex-chip${_woExFilter.equipment===eq?' active':''}" onclick="_woExFilter.equipment='${eq.replace(/'/g,"\\'")}';renderWoExerciseList()">${eq==='all'?'Tüm Ekipman':eq}</button>`).join('')}
+      ${equipments.map(eq=>`<button class="wo-ex-chip${_woExFilter.equipment===eq?' active':''}" onclick="_woExFilter.equipment=${jsArg(eq)};renderWoExerciseList()">${eq==='all'?'Tüm Ekipman':escapeHtml(eq)}</button>`).join('')}
     </div>`:''}
     <div id="woExList"></div>
   `;
@@ -9372,12 +9919,12 @@ function renderWoExerciseList(){
   let html = '', lastLetter = '';
   items.forEach(ex=>{
     const letter = ex.name[0].toUpperCase();
-    if(letter!==lastLetter){ html += `<div class="wo-ex-letter">${letter}</div>`; lastLetter = letter; }
+    if(letter!==lastLetter){ html += `<div class="wo-ex-letter">${escapeHtml(letter)}</div>`; lastLetter = letter; }
     const gif = findExerciseDbRow(ex.name)?.gif_url;
     const region = dashMuscleRegion(ex.muscle);
     html += `<div class="wo-ex-row" onclick="showExerciseDetailModalByIndex(${ex._idx})">
-      ${gif?`<img src="${gif}" alt="" loading="lazy">`:`<div class="wo-ex-thumb-empty">🏋️</div>`}
-      <div class="wo-ex-row-info"><div class="wo-ex-row-name">${ex.name}${ex._custom?' <span style="color:var(--acc);font-size:10px">· Senin</span>':''}</div><div class="wo-ex-row-muscle">${region}</div></div>
+      ${gif?`<img src="${escapeHtml(gif)}" alt="" loading="lazy">`:`<div class="wo-ex-thumb-empty">🏋️</div>`}
+      <div class="wo-ex-row-info"><div class="wo-ex-row-name">${escapeHtml(ex.name)}${ex._custom?' <span style="color:var(--acc);font-size:10px">· Senin</span>':''}</div><div class="wo-ex-row-muscle">${escapeHtml(region)}</div></div>
       <div class="wo-ex-row-arr">ℹ️</div>
     </div>`;
   });
@@ -9404,7 +9951,7 @@ function openAddCustomExerciseModal(){
   modal.id = 'addCustomExModal';
   modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;z-index:700;padding:16px;overflow-y:auto';
   modal.onclick=(e)=>{ if(e.target===modal) modal.remove(); };
-  modal.innerHTML = `<div style="background:#141414;border:1px solid rgba(232,93,4,.25);border-radius:16px;padding:22px;max-width:420px;width:100%">
+  modal.innerHTML = `<div style="background:var(--surface);border:1px solid rgba(232,93,4,.25);border-radius:16px;padding:22px;max-width:420px;width:100%">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
       <h3 style="font-family:'Inter',sans-serif;font-weight:700;font-size:18px">➕ Kendi Hareketini Ekle</h3>
       <button onclick="document.getElementById('addCustomExModal').remove()" style="background:none;border:none;color:var(--text-muted);font-size:20px;cursor:pointer">✕</button>
@@ -9652,8 +10199,8 @@ function filterExercises(query){
   sugg.innerHTML=(ranked?`<div style="padding:7px 14px;font-size:10px;color:var(--acc);text-transform:uppercase;letter-spacing:.06em">${region.label} · önerilen sıra</div>`:'')+matches.map((e,i)=>`
     <div onclick="selectExerciseByIndex(${i})" style="padding:10px 14px;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.05);transition:background .15s;display:flex;gap:8px;align-items:baseline" onmouseover="this.style.background='rgba(232,93,4,.06)'" onmouseout="this.style.background='none'">
       ${ranked?`<span style="font-size:10px;color:var(--acc);font-weight:700;flex:0 0 auto">${i+1}.</span>`:''}
-      <div><div style="font-size:12px;font-weight:500;color:var(--text)">${e.name}</div>
-      <div style="font-size:10px;color:var(--text-muted);margin-top:2px">${e.muscle}</div></div>
+      <div><div style="font-size:12px;font-weight:500;color:var(--text)">${escapeHtml(e.name)}</div>
+      <div style="font-size:10px;color:var(--text-muted);margin-top:2px">${escapeHtml(e.muscle)}</div></div>
     </div>`).join('');
 }
 
@@ -9862,7 +10409,7 @@ function showMuscleVisual(activeMuscles, muscleSets, muscleExercises, mode, effR
   const tabsHtml = mode ? `<div style="display:flex;gap:8px;margin-bottom:16px">${tabBtn('day','Günlük')}${tabBtn('week','Haftalık')}</div>` : '';
   const legendSets = mode==='week' ? [1,6,13,21] : [1,5,9,15];
   const legendHtml = mode ? `<div style="display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:center;margin-bottom:16px">${legendSets.map(n=>`<span style="display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--text-sub)"><i style="width:10px;height:10px;border-radius:3px;background:${volColor(n)}"></i>${volLabel(n)}</span>`).join('')}</div>` : '';
-  const chipsHtml = `<div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center">${(activeMuscles||[]).map(m=>`<span style="padding:6px 12px;border-radius:999px;background:var(--surface2);border:1px solid var(--border);font-size:12px;font-weight:600">${ISOLATE_LABEL[m]||m}</span>`).join('')}</div>`;
+  const chipsHtml = `<div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center">${(activeMuscles||[]).map(m=>`<span style="padding:6px 12px;border-radius:999px;background:var(--surface2);border:1px solid var(--border);font-size:12px;font-weight:600">${escapeHtml(ISOLATE_LABEL[m]||m)}</span>`).join('')}</div>`;
   const figure=(side,label)=>`<div style="text-align:center">${bodySvg(side,132,colors)}<div style="font-size:12px;color:var(--text-sub);margin-top:4px">${label}</div></div>`;
   modal.onclick = e=>{ if(e.target===modal) modal.remove(); };
   modal.innerHTML = `<div role="dialog" aria-label="Çalışan Kaslar" style="background:var(--surface);color:var(--text);border:1px solid var(--border-strong);border-radius:var(--r-lg);padding:20px;max-width:400px;width:100%;max-height:88vh;overflow-y:auto">
@@ -9951,13 +10498,6 @@ function computeWeekMuscleBreakdown(prog){
 // TOPLAMA gore kalibre edilmis, tek bir seansin set sayisina uygulanamaz.
 // Kullanicinin kendi kriterine gore tek seansta 9-10 set zaten hedeflenen/
 // yeterli sayi oldugu icin bu "Orta" degil "İyi" tier'ina giriyor.
-function dailyMuscleVolumeColor(sets){
-  if(!sets) return '#3a3a3a';
-  if(sets<=4) return '#eab308';
-  if(sets<=8) return '#f97316';
-  if(sets<=14) return '#22c55e';
-  return '#ef4444';
-}
 function dailyMuscleVolumeLabel(sets){
   if(!sets) return 'Çalışmıyor';
   if(sets<=4) return 'Az';
@@ -10232,7 +10772,7 @@ async function loadCustomExerciseDB(uid){
   if(!uid){ customExerciseDB = []; return; }
   const {data, error} = await sb.from('custom_exercises').select('*').eq('user_id', uid).order('created_at');
   if(error){ console.error('loadCustomExerciseDB error:', error); customExerciseDB = []; return; }
-  customExerciseDB = (data||[]).map(row=>({
+  customExerciseDB = cleanJson(data||[]).map(row=>({
     name: row.name, muscle: row.muscle||'', muscles: Array.isArray(row.muscles)?row.muscles:[],
     sets: row.sets||3, reps: row.reps||'10-12', restSec: row.rest_sec||90, tip: row.tip||null,
     _custom: true, _customId: row.id,
@@ -10444,9 +10984,9 @@ function filterFoodSugg(query, mi, fi){
   sugg.style.display = 'block';
   sugg.innerHTML = matches.map(k => {
     const f = FOOD_DB[k];
-    return '<div onclick="selectFoodSugg(\'' + k + '\',' + mi + ',' + fi + ')" style="padding:8px 10px;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.04);font-size:11px" onmouseover="this.style.background=\'rgba(232,93,4,.08)\'" onmouseout="this.style.background=\'none\'">'
-      + '<span style="color:var(--text);font-weight:500">' + k + '</span>'
-      + '<span style="color:var(--text-muted);font-size:10px;margin-left:6px">' + f.kcal + ' kcal / ' + f.per + ' ' + f.unit + '</span>'
+    return '<div onclick="selectFoodSugg(' + jsArg(k) + ',' + mi + ',' + fi + ')" style="padding:8px 10px;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.04);font-size:11px" onmouseover="this.style.background=\'rgba(232,93,4,.08)\'" onmouseout="this.style.background=\'none\'">'
+      + '<span style="color:var(--text);font-weight:500">' + escapeHtml(k) + '</span>'
+      + '<span style="color:var(--text-muted);font-size:10px;margin-left:6px">' + escapeHtml(f.kcal + ' kcal / ' + f.per + ' ' + f.unit) + '</span>'
       + '</div>';
   }).join('');
 }
@@ -10844,7 +11384,7 @@ async function loadCurrentWeekCheckinRow(userId, weekStart){
   try{
     const {data, error} = await sb.from('weekly_checkins').select('*').eq('user_id', userId).eq('week_start', weekStart);
     if(error) throw error;
-    return (data && data.length) ? data[data.length-1] : null;
+    return (data && data.length) ? cleanJson(data[data.length-1]) : null;
   }catch(e){ console.error('loadCurrentWeekCheckinRow error:', e); return null; }
 }
 let _checkinData = null;
@@ -10873,12 +11413,11 @@ async function openCheckinModal(){
       const prevTargetKcal = p.nutrition_program.kcal||0;
       const priorMismatches = _countRecentAdaptiveMismatches(history);
       const update = computeAdaptiveTargetUpdate(p, result, prevTargetKcal, priorMismatches);
-      const settings = loadAdaptiveCalorieSettings();
-      if(settings.autoApply){
-        await applyAdaptiveCalorieTarget(update);
-        _checkinAdaptive = {applied:true, update};
-      } else {
-        _checkinAdaptive = {applied:false, update};
+      // Haftalık sınır her uygulamada ±200 kcal; pencereyi tekrar tekrar açmak
+      // hedefi düşürmesin diye haftada en fazla bir öneri çıkar.
+      if(daysSinceAdaptiveUpdate(p) >= 7){
+        const applied = loadAdaptiveCalorieSettings().autoApply && await applyAdaptiveCalorieTarget(update);
+        _checkinAdaptive = {applied:!!applied, update};
       }
     } else {
       _checkinAdaptive = {insufficient:result};
@@ -10924,10 +11463,10 @@ function checkinFeedbackCardInnerHtml(){
     ${checkinBoolRowHtml('followedWorkout','Antrenman planına uydun mu?')}
     ${checkinBoolRowHtml('followedNutrition','Beslenme planına uydun mu?')}
     <div style="margin-top:4px"><label style="font-size:11px;color:var(--muted)">En büyük zorluk neydi?</label>
-      <input id="checkinChallengeInp" type="text" value="${_checkinFeedback.biggestChallenge||''}" oninput="_checkinFeedback.biggestChallenge=this.value" placeholder="ör: İş yoğunluğu, uyku düzeni..." style="width:100%;margin-top:4px;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 10px;color:var(--text);font-size:13px;outline:none;box-sizing:border-box">
+      <input id="checkinChallengeInp" type="text" value="${escapeHtml(_checkinFeedback.biggestChallenge||'')}" oninput="_checkinFeedback.biggestChallenge=this.value" placeholder="ör: İş yoğunluğu, uyku düzeni..." style="width:100%;margin-top:4px;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 10px;color:var(--text);font-size:13px;outline:none;box-sizing:border-box">
     </div>
     <div style="margin-top:10px"><label style="font-size:11px;color:var(--muted)">Gelecek hafta ne geliştirmek istersin?</label>
-      <input id="checkinImproveInp" type="text" value="${_checkinFeedback.improveNextWeek||''}" oninput="_checkinFeedback.improveNextWeek=this.value" placeholder="ör: Daha fazla su içmek..." style="width:100%;margin-top:4px;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 10px;color:var(--text);font-size:13px;outline:none;box-sizing:border-box">
+      <input id="checkinImproveInp" type="text" value="${escapeHtml(_checkinFeedback.improveNextWeek||'')}" oninput="_checkinFeedback.improveNextWeek=this.value" placeholder="ör: Daha fazla su içmek..." style="width:100%;margin-top:4px;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 10px;color:var(--text);font-size:13px;outline:none;box-sizing:border-box">
     </div>`;
 }
 function setCheckinFeedbackScale(field, val){ _checkinFeedback[field]=val; renderCheckinFeedbackCard(); }
@@ -10939,7 +11478,7 @@ function renderCheckinFeedbackCard(){
 function renderCheckinModalHtml(d){
   const w = d.workout, n = d.nutrition, wt = d.weight;
   const workoutColorHex = w.color==='green'?'#34d399':w.color==='yellow'?'#f7c948':'#ff5c38';
-  const muscleChips = (list, color) => list.length ? list.map(m=>`<span style="font-size:10px;padding:4px 10px;border-radius:999px;background:${color}22;color:${color};border:1px solid ${color}44">${m}</span>`).join('') : '<span style="font-size:11px;color:var(--text-muted)">—</span>';
+  const muscleChips = (list, color) => list.length ? list.map(m=>`<span style="font-size:10px;padding:4px 10px;border-radius:999px;background:${color}22;color:${color};border:1px solid ${color}44">${escapeHtml(m)}</span>`).join('') : '<span style="font-size:11px;color:var(--text-muted)">—</span>';
   const kcalPct = n.targetKcal ? Math.min(100, Math.round(n.avgKcal/n.targetKcal*100)) : 0;
   const adherenceColor = n.adherencePct>=80?'#34d399':n.adherencePct>=50?'#f7c948':'#ff5c38';
   const weightArrow = wt.change==null ? '' : wt.change>0 ? '🔺' : wt.change<0 ? '🔻' : '➡️';
@@ -10950,8 +11489,8 @@ function renderCheckinModalHtml(d){
   const r = _checkinExistingRow;
   const coachResponseHtml = (r && (r.coach_note || r.coach_target)) ? `<div style="background:rgba(232,93,4,.08);border:1px solid rgba(232,93,4,.25);border-radius:14px;padding:16px;margin-bottom:12px">
       <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--acc);margin-bottom:8px">💬 Koçundan Yanıt</h3>
-      ${r.coach_note?`<div style="font-size:13px;color:var(--text);margin-bottom:8px;white-space:pre-wrap">${r.coach_note}</div>`:''}
-      ${r.coach_target?`<div style="font-size:12px;color:var(--text-muted)"><b style="color:var(--text)">🎯 Hedef:</b> ${r.coach_target}</div>`:''}
+      ${r.coach_note?`<div style="font-size:13px;color:var(--text);margin-bottom:8px;white-space:pre-wrap">${escapeHtml(r.coach_note)}</div>`:''}
+      ${r.coach_target?`<div style="font-size:12px;color:var(--text-muted)"><b style="color:var(--text)">🎯 Hedef:</b> ${escapeHtml(r.coach_target)}</div>`:''}
     </div>` : '';
   return `<div style="background:var(--surface);width:100%;max-width:480px;max-height:92vh;border-radius:20px 20px 0 0;overflow-y:auto;padding:20px 16px 90px;position:relative">
     <button onclick="closeCheckinModal()" style="position:absolute;top:14px;right:14px;background:none;border:none;color:var(--text-muted);font-size:22px;cursor:pointer">✕</button>
@@ -11009,7 +11548,7 @@ function renderCheckinModalHtml(d){
 
     <div style="background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:16px">
       <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:8px">📝 Bu haftayı nasıl değerlendirirsin?</h3>
-      <textarea id="checkinNoteInp" rows="3" placeholder="Yorumun, hissettiğin, planın..." style="width:100%;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-size:13px;outline:none;resize:none">${_checkinExistingRow?.note||''}</textarea>
+      <textarea id="checkinNoteInp" rows="3" placeholder="Yorumun, hissettiğin, planın..." style="width:100%;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-size:13px;outline:none;resize:none">${escapeHtml(_checkinExistingRow?.note||'')}</textarea>
     </div>
 
     <div style="position:fixed;bottom:0;left:0;right:0;max-width:480px;margin:0 auto;display:flex;gap:8px;padding:12px 16px;background:var(--surface);border-top:1px solid var(--border)">
@@ -11171,7 +11710,7 @@ async function openCoachDetail(userId, weekStart){
   // computeWeeklyCheckinData -> programForDate(monday, uid) bu öğrencinin
   // programının programs[uid]'de yüklü olmasını gerektiriyor - admin bu
   // öğrenciyi switchViewUser ile hiç açmamışsa henüz yüklenmemiş olabilir.
-  if(!programs[userId]) await loadProgramForUser(userId);
+  if(!programs[userId] && await loadProgramForUser(userId)===false){ showErrorToast('Program yüklenemedi, tekrar dene.'); _coachDashDetail = null; }
   renderCoachDashboardModal();
 }
 async function renderCoachDashboardModal(){
@@ -11219,7 +11758,7 @@ async function renderCoachDashboardListHtml(){
     return `<div onclick="openCoachDetail('${x.profile.id}','${weekStart}')" style="display:flex;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-bottom:8px;cursor:pointer">
       <div style="width:32px;height:32px;border-radius:50%;background:rgba(232,93,4,.15);color:var(--acc);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex-shrink:0">${avatarLetter}</div>
       <div style="flex:1;min-width:0">
-        <div style="font-size:13px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${x.profile.name||'—'}</div>
+        <div style="font-size:13px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(x.profile.name||'—')}</div>
         <div style="font-size:10px;color:var(--muted)">${subTxt}</div>
       </div>
       ${checkinStatusBadgeHtml(x.status) || '<span style="font-size:10px;color:var(--muted)">—</span>'}
@@ -11273,7 +11812,7 @@ async function renderCoachDetailHtml(){
   const w=curData.workout, n=curData.nutrition, wt=curData.weight;
   const pw=prevData.workout, pn=prevData.nutrition;
   const workoutColorHex = w.color==='green'?'#34d399':w.color==='yellow'?'#f7c948':'#ff5c38';
-  const muscleChips = (list,color)=> list.length ? list.map(m=>`<span style="font-size:10px;padding:4px 10px;border-radius:999px;background:${color}22;color:${color};border:1px solid ${color}44">${m}</span>`).join('') : '<span style="font-size:11px;color:var(--text-muted)">—</span>';
+  const muscleChips = (list,color)=> list.length ? list.map(m=>`<span style="font-size:10px;padding:4px 10px;border-radius:999px;background:${color}22;color:${color};border:1px solid ${color}44">${escapeHtml(m)}</span>`).join('') : '<span style="font-size:11px;color:var(--text-muted)">—</span>';
   const kcalPct = n.targetKcal ? Math.min(100, Math.round(n.avgKcal/n.targetKcal*100)) : 0;
   const adherenceColor = n.adherencePct>=80?'#34d399':n.adherencePct>=50?'#f7c948':'#ff5c38';
   const weightArrow = wt.change==null?'':wt.change>0?'🔺':wt.change<0?'🔻':'➡️';
@@ -11290,15 +11829,15 @@ async function renderCoachDetailHtml(){
   const fbBool = (label, val) => `<div style="display:flex;justify-content:space-between;font-size:12px;padding:5px 0"><span style="color:var(--muted)">${label}</span><span>${val===true?'✅ Evet':val===false?'❌ Hayır':'—'}</span></div>`;
   const reviewCardHtml = row ? `<div style="background:var(--surface2);border:1px solid rgba(232,93,4,.25);border-radius:14px;padding:16px;margin-bottom:12px">
       <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--acc);margin-bottom:10px">💬 Koç Yanıtı</h3>
-      <textarea id="coachNoteInp" rows="3" placeholder="Değerlendirme, geri bildirim..." style="width:100%;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-size:13px;outline:none;resize:none;box-sizing:border-box;margin-bottom:8px">${row.coach_note||''}</textarea>
-      <input id="coachTargetInp" type="text" value="${row.coach_target||''}" placeholder="🎯 Sonraki hafta hedefi..." style="width:100%;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-size:13px;outline:none;box-sizing:border-box">
+      <textarea id="coachNoteInp" rows="3" placeholder="Değerlendirme, geri bildirim..." style="width:100%;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-size:13px;outline:none;resize:none;box-sizing:border-box;margin-bottom:8px">${escapeHtml(row.coach_note||'')}</textarea>
+      <input id="coachTargetInp" type="text" value="${escapeHtml(row.coach_target||'')}" placeholder="🎯 Sonraki hafta hedefi..." style="width:100%;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-size:13px;outline:none;box-sizing:border-box">
     </div>` : '';
 
   return `<div style="max-width:600px;margin:0 auto;padding-bottom:${row?'90px':'20px'}">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
       <button onclick="backToCoachDashList()" style="background:none;border:none;color:var(--muted);font-size:20px;cursor:pointer;line-height:1;flex-shrink:0">←</button>
       <div style="flex:1;min-width:0">
-        <div style="font-size:16px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${student.name||'—'}</div>
+        <div style="font-size:16px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(student.name||'—')}</div>
         <div style="font-size:11px;color:var(--muted)">${curData.weekLabel}</div>
       </div>
       ${checkinStatusBadgeHtml(row?.status)}
@@ -11349,9 +11888,9 @@ async function renderCoachDetailHtml(){
     <div style="background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:12px">
       <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:10px">✍️ Öğrenci Geri Bildirimi</h3>
       ${row ? `${fbRow('Enerji', feedback.energy)}${fbRow('Uyku', feedback.sleep)}${fbRow('Motivasyon', feedback.motivation)}${fbBool('Antrenman planına uydu mu?', feedback.followedWorkout)}${fbBool('Beslenme planına uydu mu?', feedback.followedNutrition)}
-        ${feedback.biggestChallenge?`<div style="font-size:12px;margin-top:8px"><b style="color:var(--text-muted)">Zorluk:</b> ${feedback.biggestChallenge}</div>`:''}
-        ${feedback.improveNextWeek?`<div style="font-size:12px;margin-top:4px"><b style="color:var(--text-muted)">İyileştirmek istediği:</b> ${feedback.improveNextWeek}</div>`:''}
-        ${row.note?`<div style="font-size:12px;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.06);white-space:pre-wrap"><b style="color:var(--text-muted)">Not:</b> ${row.note}</div>`:''}`
+        ${feedback.biggestChallenge?`<div style="font-size:12px;margin-top:8px"><b style="color:var(--text-muted)">Zorluk:</b> ${escapeHtml(feedback.biggestChallenge)}</div>`:''}
+        ${feedback.improveNextWeek?`<div style="font-size:12px;margin-top:4px"><b style="color:var(--text-muted)">İyileştirmek istediği:</b> ${escapeHtml(feedback.improveNextWeek)}</div>`:''}
+        ${row.note?`<div style="font-size:12px;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.06);white-space:pre-wrap"><b style="color:var(--text-muted)">Not:</b> ${escapeHtml(row.note)}</div>`:''}`
         : '<div style="font-size:11px;color:var(--muted)">Bu hafta henüz check-in göndermedi.</div>'}
     </div>
 
@@ -11383,7 +11922,7 @@ async function loadCheckinHistory(userId){
   try{
     const {data, error} = await sb.from('weekly_checkins').select('id,week_start,data,note,status,coach_note,coach_target').eq('user_id', userId).order('week_start',{ascending:false}).limit(8);
     if(error) throw error;
-    if(data) return data.map(r=>({...(r.data||{}), note:r.note, week:r.week_start, id:r.id, status:r.status, coach_note:r.coach_note, coach_target:r.coach_target}));
+    if(data) return cleanJson(data).map(r=>({...(r.data||{}), note:r.note, week:r.week_start, id:r.id, status:r.status, coach_note:r.coach_note, coach_target:r.coach_target}));
   }catch(e){ console.error('loadCheckinHistory Supabase hatası, localStorage\'a bakılıyor:', e); }
   try{
     const raw = localStorage.getItem('weeklyCheckins');
@@ -11430,8 +11969,8 @@ async function renderCheckinCard(p){
       </div>
       ${!status ? '<div style="font-size:11px;color:var(--muted)">Bu hafta henüz check-in göndermedin.</div>' : ''}
       ${(curRow && (curRow.coach_note || curRow.coach_target)) ? `
-        ${curRow.coach_note?`<div style="font-size:12px;color:var(--text);margin-top:6px;white-space:pre-wrap">${curRow.coach_note}</div>`:''}
-        ${curRow.coach_target?`<div style="font-size:11px;color:var(--text-muted);margin-top:4px"><b style="color:var(--text)">🎯</b> ${curRow.coach_target}</div>`:''}
+        ${curRow.coach_note?`<div style="font-size:12px;color:var(--text);margin-top:6px;white-space:pre-wrap">${escapeHtml(curRow.coach_note)}</div>`:''}
+        ${curRow.coach_target?`<div style="font-size:11px;color:var(--text-muted);margin-top:4px"><b style="color:var(--text)">🎯</b> ${escapeHtml(curRow.coach_target)}</div>`:''}
         ${status==='responded'?`<button class="btn btn-outline btn-sm" style="width:100%;margin-top:8px" onclick="ackCheckinResponse('${curRow.id}')">Gördüm, Tamamla ✓</button>`:''}
       ` : ''}
     </div>`;
@@ -11511,20 +12050,33 @@ function renderSelfDeleteCard(p){
   </div>`;
 }
 
+// Kullanıcıya ait satır tutan her tablo. profiles en sonda: önceki adımlardan
+// biri başarısız olursa hesap yarım silinmiş görünmez, tekrar denenebilir.
+const USER_DATA_TABLES = ['workout_sets','set_history','session_logs','nutrition_logs','weight_logs','programs','custom_foods','custom_exercises','saved_splits','supplement_logs','supplements','target_history','weekly_checkins','activity_logs','day_overrides'];
+async function deleteAllUserData(uid){
+  for(const table of USER_DATA_TABLES){
+    const {error} = await sb.from(table).delete().eq('user_id', uid);
+    // Bazı tablolar isteğe bağlı kurulumla geliyor; olmayan tabloda silinecek veri de yok.
+    if(error && !/does not exist|schema cache/i.test(error.message||'') && error.code!=='42P01') return {error, table};
+  }
+  const {error} = await sb.from('profiles').delete().eq('id', uid);
+  return {error, table:'profiles'};
+}
+function clearLocalUserData(){
+  try{
+    Object.keys(localStorage).forEach(k=>{ if(k!=='theme' && !k.startsWith('sb-')) localStorage.removeItem(k); });
+  }catch(e){ console.error('yerel veri temizlenemedi:', e); }
+}
 async function deleteOwnAccount(){
   const uid = currentUser?.id;
   if(!uid) return;
   if(!confirm('Hesabını ve TÜM verilerini (program, antrenman geçmişi, beslenme kayıtları, kilo takibi) kalıcı olarak sileceksin.\n\nDevam edilsin mi?')) return;
   if(!confirm('Son onay: bu işlem geri alınamaz. Emin misin?')) return;
-  const {error} = await sb.from('profiles').delete().eq('id', uid);
-  if(error){ alert('Silme başarısız: '+error.message); return; }
-  await sb.from('workout_sets').delete().eq('user_id', uid);
-  await sb.from('set_history').delete().eq('user_id', uid);
-  await sb.from('session_logs').delete().eq('user_id', uid);
-  await sb.from('nutrition_logs').delete().eq('user_id', uid);
-  await sb.from('weight_logs').delete().eq('user_id', uid);
-  await sb.from('programs').delete().eq('user_id', uid);
-  alert('Hesap verilerin silindi. Çıkış yapılıyor...');
+  const {error, table} = await deleteAllUserData(uid);
+  if(error){ alert(`Silme tamamlanamadı (${table}): ${error.message}\n\nTekrar denersen kaldığı yerden devam eder.`); return; }
+  setCache = {}; nutCache = {}; pendingSetSaves = {}; nutSaveTimer = {};
+  clearLocalUserData();
+  alert('Tüm verilerin silindi. Giriş kaydın (e-posta ve şifre) uygulama içinden silinemiyor; onun da silinmesi için Gizlilik Politikası sayfasındaki e-posta adresine yaz.');
   await logout();
 }
 
@@ -11535,7 +12087,7 @@ function renderDeleteProfileCard(p){
   if(!isAdmin() || p.id === currentProfile?.id){ el.innerHTML=''; return; }
   el.innerHTML = `<div class="prof-section" style="border-color:rgba(255,92,56,.25)">
     <h3 style="color:var(--acc2)">⚠️ Tehlikeli Bölge</h3>
-    <p style="font-size:11px;color:var(--muted);margin-bottom:10px;line-height:1.5">"${p.name||'Bu kullanıcı'}" profilini ve tüm antrenman/beslenme/ağırlık geçmişini kalıcı olarak siler. Bu işlem geri alınamaz.</p>
+    <p style="font-size:11px;color:var(--muted);margin-bottom:10px;line-height:1.5">"${escapeHtml(p.name||'Bu kullanıcı')}" profilini ve tüm antrenman/beslenme/ağırlık geçmişini kalıcı olarak siler. Bu işlem geri alınamaz.</p>
     <button class="btn btn-danger" style="width:100%" onclick="deleteProfile()">🗑 Profili Sil</button>
   </div>`;
 }
@@ -11546,14 +12098,8 @@ async function deleteProfile(){
   if(!confirm(`"${p.name||p.id}" adlı kullanıcının TÜM verileri (program, antrenman geçmişi, beslenme kayıtları, kilo takibi) kalıcı olarak silinecek.\n\nDevam edilsin mi?`)) return;
   if(!confirm('Son onay: bu işlem geri alınamaz. Emin misin?')) return;
   const uid = p.id;
-  const {error} = await sb.from('profiles').delete().eq('id', uid);
-  if(error){ alert('Silme başarısız: '+error.message); return; }
-  await sb.from('workout_sets').delete().eq('user_id', uid);
-  await sb.from('set_history').delete().eq('user_id', uid);
-  await sb.from('session_logs').delete().eq('user_id', uid);
-  await sb.from('nutrition_logs').delete().eq('user_id', uid);
-  await sb.from('weight_logs').delete().eq('user_id', uid);
-  await sb.from('programs').delete().eq('user_id', uid);
+  const {error, table} = await deleteAllUserData(uid);
+  if(error){ alert(`Silme tamamlanamadı (${table}): ${error.message}`); return; }
   allProfiles = allProfiles.filter(x=>x.id!==uid);
   delete programs[uid];
   Object.keys(setCache).forEach(k=>{ if(k.startsWith(uid+'_')) delete setCache[k]; });
@@ -11607,9 +12153,9 @@ function renderProfHeaderNew(p){
   if(p.age) sub.push(`${p.age} yaş`);
   if(p.height) sub.push(`${p.height} cm`);
   el.innerHTML = `<div class="prof-header-new">
-    <div class="prof-avatar">${getInitials(p.name)}</div>
+    <div class="prof-avatar">${escapeHtml(getInitials(p.name))}</div>
     <div class="prof-header-info">
-      <div class="prof-header-name">${p.name||'Sporcu'}</div>
+      <div class="prof-header-name">${escapeHtml(p.name||'Sporcu')}</div>
       <div class="prof-header-sub">${sub.length?sub.join(' · '):'Bilgilerini tamamla'}</div>
     </div>
     <button class="prof-edit-btn" onclick="openPersonalInfoModal()" title="Düzenle">${profIcon('edit')}</button>
@@ -11825,6 +12371,7 @@ function renderNutritionProgramCard(p){
       <div><div style="font-size:15px;font-weight:700;color:#f59e0b">${prog.fat}g</div><div style="font-size:8px;color:var(--muted);text-transform:uppercase;letter-spacing:.3px">Yağ</div></div>
       <div><div style="font-size:15px;font-weight:700;color:#22c55e">${prog.carb}g</div><div style="font-size:8px;color:var(--muted);text-transform:uppercase;letter-spacing:.3px">Karb</div></div>
     </div>
+    ${prog.targetWeight<p.weight || prog.direction==='cut' ? deficitNoteHtml(deficitBlock(p, prog.targetWeight)) : ''}
     <button class="btn btn-outline" style="width:100%" onclick="startNutritionProgramWizard()">🔁 Yeni Program Oluştur</button>
   </div>`;
 }
@@ -11873,6 +12420,7 @@ function stepTargetWeightHtml(p, w){
     <input class="prof-input" type="number" step="0.5" value="${w.targetWeight}" style="text-align:center;font-size:22px;font-weight:700"
       onchange="nutProgSetField('targetWeight', parseFloat(this.value)||${p.weight})">
     <div style="text-align:center;margin-top:14px;font-size:13px;font-weight:600;color:${dirColor}">${dirLabel}${!isMaintain?' · '+Math.abs(Math.round(diff*10)/10)+' kg':''}</div>
+    ${diff<0 ? deficitNoteHtml(deficitBlock(p, w.targetWeight)) : ''}
   </div>`;
 }
 function stepGoalRateHtml(p, w){
@@ -11937,7 +12485,7 @@ function stepSummaryHtml(p, w, result){
     <div style="background:rgba(56,182,255,.15);border:1px solid rgba(56,182,255,.35);color:var(--acc3);border-radius:8px;padding:6px 2px;font-size:11px;font-weight:700">${result.kcal}</div>
   </div>`).join('');
   const dirLabel = result.direction==='cut'?'Kilo Kaybı':result.direction==='bulk'?'Kilo Kazanımı':'Koruma';
-  const endLine = result.estEndDate ? `Tahmini bitiş: <b>${fmtShortDate(new Date(result.estEndDate))}</b> (~${result.totalWeeks} hafta)` : 'Zaten hedef kiloya yakınsın';
+  const endLine = result.estEndDate ? `Tahmini bitiş: <b>${fmtShortDate(new Date(result.estEndDate))}</b> (~${result.totalWeeks} hafta)` : result.safety ? 'Koruma kalorisi' : 'Zaten hedef kiloya yakınsın';
   const floorNote = result.floorApplied ? `<div style="font-size:11px;color:#eab308;margin-top:6px">⚠️ Hesaplanan açık seçtiğin kalori tabanının altına düşüyordu - taban (${result.floorKcal} kcal) uygulandı.</div>` : '';
   const goalRateLabel = NUTRITION_GOAL_RATES[w.goalRateId].label;
   const dietLabel = NUTRITION_DIET_TYPES[w.dietTypeId].label;
@@ -11948,6 +12496,7 @@ function stepSummaryHtml(p, w, result){
       <div style="font-size:12px;color:var(--text-sub)">${dirLabel} · ${p.weight} kg → ${w.targetWeight} kg</div>
       <div style="font-size:12px;color:var(--text-sub);margin-top:2px">${endLine}</div>
       ${floorNote}
+      ${deficitNoteHtml(result.safety)}
     </div>
     <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-bottom:14px">${weekRow}</div>
     <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:14px">
@@ -11996,7 +12545,7 @@ function renderNutProgWizard(){
   const backBtn = w.step>1 ? `<button class="btn btn-outline" style="flex:1" onclick="nutProgWizardBack()">‹ Geri</button>` : '';
   const nextLabel = w.step===NUTRITION_WIZARD_STEPS ? '✅ Programı Kaydet' : 'İleri ›';
   const nextAction = w.step===NUTRITION_WIZARD_STEPS ? 'finishNutProgWizard()' : 'nutProgWizardNext()';
-  modal.innerHTML = `<div style="background:#141414;border:1px solid rgba(232,93,4,.25);border-radius:16px;padding:22px;max-width:420px;width:100%;max-height:92vh;overflow-y:auto">
+  modal.innerHTML = `<div style="background:var(--surface);border:1px solid rgba(232,93,4,.25);border-radius:16px;padding:22px;max-width:420px;width:100%;max-height:92vh;overflow-y:auto">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
       <h3 style="font-family:'Inter',sans-serif;font-weight:700;font-size:18px">🥗 Beslenme Programı</h3>
       <button onclick="closeNutProgWizard()" style="background:none;border:none;color:var(--text-muted);font-size:20px;cursor:pointer">✕</button>
@@ -12082,13 +12631,19 @@ function setAdaptiveAutoApply(checked){
   renderAdaptiveCalorieCard(activeProfile());
 }
 // Profil sekmesindeki "Hedefi Güncelle" butonu haftada bir kez çalışabilir
-// (check-in'deki otomatik kontrol bu sınıra tabi DEĞİL - haftalık check-in
-// zaten kendi doğal haftalık ritmini takip ediyor).
+// (check-in'deki öneri de aynı sınıra tabi).
 function daysSinceAdaptiveLastRun(){
   let last=null;
   try{ last = localStorage.getItem('adaptiveLastRun'); }catch(e){}
   if(!last) return Infinity;
   return Math.floor((Date.now() - new Date(last+'T00:00:00').getTime())/86400000);
+}
+// Cihazdaki işaret silinmiş ya da başka telefondan uygulanmış olabilir: profildeki
+// son güncelleme tarihi de sayılır.
+function daysSinceAdaptiveUpdate(p){
+  const last = p?.nutrition_program?.lastAdaptiveUpdate;
+  const remote = last ? Math.floor((Date.now()-new Date(last).getTime())/86400000) : Infinity;
+  return Math.min(daysSinceAdaptiveLastRun(), remote);
 }
 function markAdaptiveLastRun(){ try{ localStorage.setItem('adaptiveLastRun', todayStr()); }catch(e){} }
 
@@ -12172,6 +12727,7 @@ let _adaptivePendingUpdate = null;
 async function triggerAdaptiveUpdate(){
   const p = activeProfile();
   if(!p) return;
+  if(daysSinceAdaptiveUpdate(p) < 7){ renderAdaptiveCalorieCard(p); return; }
   const btn = document.getElementById('adaptiveUpdateBtn');
   if(btn){ btn.disabled=true; btn.textContent='Hesaplanıyor...'; }
   const result = await computeAdaptiveCalorieSuggestion(p);
@@ -12316,7 +12872,7 @@ function renderAdaptiveCalorieCard(p, extra){
   const history = loadTargetHistory();
   const last = history[history.length-1];
   const settings = loadAdaptiveCalorieSettings();
-  const daysSince = daysSinceAdaptiveLastRun();
+  const daysSince = daysSinceAdaptiveUpdate(p);
   const cooldownLeft = Math.max(0, 7-daysSince);
   const btnDisabled = cooldownLeft>0 && !(extra&&(extra.pendingUpdate||extra.insufficient));
   const sparkline = adaptiveSparklineSvg(history);
@@ -12448,6 +13004,7 @@ function renderOnboardingModal(){
   if(!_onboardState) return;
   const s = _onboardState;
   const p = currentProfile;
+  const scrollY = document.getElementById('onboardModal')?.scrollTop || 0;
   document.getElementById('onboardModal')?.remove();
   const modal = document.createElement('div');
   modal.id = 'onboardModal';
@@ -12458,7 +13015,7 @@ function renderOnboardingModal(){
   modal.innerHTML = `<div style="background:var(--bg);width:100%;max-width:480px;min-height:100%;padding:28px 18px 110px">
     <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:4px">
       <div>
-        <div style="font-family:'Inter',sans-serif;font-weight:700;font-size:24px;letter-spacing:-.3px;color:var(--acc)">LockIn'e Hoş Geldin${p?.name?', '+p.name:''}!</div>
+        <div style="font-family:'Inter',sans-serif;font-weight:700;font-size:24px;letter-spacing:-.3px;color:var(--acc)">LockIn'e Hoş Geldin${p?.name?', '+escapeHtml(p.name):''}!</div>
         <div style="font-size:12px;color:var(--text-muted);margin-top:4px;line-height:1.5">Sana özel antrenman ve beslenme deneyimini oluşturmak için birkaç bilgiye ihtiyacımız var.</div>
       </div>
       <button onclick="closeOnboardingModal()" style="background:none;border:none;color:var(--text-muted);font-size:20px;cursor:pointer;flex-shrink:0;padding:4px">✕</button>
@@ -12469,12 +13026,12 @@ function renderOnboardingModal(){
       ${onboardOptionGrid([{id:'female',label:'Kadın'},{id:'male',label:'Erkek'}], s.gender, 'gender', 2)}
       <div class="prof-row" style="margin-top:10px">
         <div class="prof-field"><label>Yaş</label>
-          <input class="prof-input" type="number" value="${s.age}" placeholder="25" oninput="onboardSetField('age', parseInt(this.value)||'')"></div>
+          <input class="prof-input" type="number" value="${s.age}" placeholder="25" oninput="_onboardState.age=parseInt(this.value)||''"></div>
         <div class="prof-field"><label>Boy (cm)</label>
-          <input class="prof-input" type="number" value="${s.height}" placeholder="170" oninput="onboardSetField('height', parseFloat(this.value)||'')"></div>
+          <input class="prof-input" type="number" value="${s.height}" placeholder="170" oninput="_onboardState.height=parseFloat(this.value)||''"></div>
       </div>
       <div class="prof-field"><label>Kilo (kg)</label>
-        <input class="prof-input" type="number" step="0.1" value="${s.weight}" placeholder="70" oninput="onboardSetField('weight', parseFloat(this.value)||'')"></div>
+        <input class="prof-input" type="number" step="0.1" value="${s.weight}" placeholder="70" oninput="_onboardState.weight=parseFloat(this.value)||''"></div>
     </div>
 
     <div class="prof-section" style="margin-top:14px">
@@ -12518,6 +13075,7 @@ function renderOnboardingModal(){
     </div>
   </div>`;
   document.body.appendChild(modal);
+  modal.scrollTop = scrollY;
 }
 async function finishOnboarding(){
   const s = _onboardState;
@@ -12569,7 +13127,7 @@ function renderProfileEditCard(p){
     <h3>👤 Kişisel Bilgiler</h3>
     <div class="prof-row">
       <div class="prof-field"><label>Ad Soyad</label>
-        <input class="prof-input" id="pf_name" value="${p.name||''}" placeholder="Adın"></div>
+        <input class="prof-input" id="pf_name" value="${escapeHtml(p.name||'')}" placeholder="Adın"></div>
       <div class="prof-field"><label>Yaş</label>
         <input class="prof-input" id="pf_age" type="number" value="${p.age||''}" placeholder="25"></div>
     </div>
@@ -12578,6 +13136,7 @@ function renderProfileEditCard(p){
         <input class="prof-input" id="pf_height" type="number" value="${p.height||''}" placeholder="170"></div>
       <div class="prof-field"><label>Cinsiyet</label>
         <select class="prof-input" id="pf_gender">
+          ${p.gender?'':'<option value="" selected>Seç</option>'}
           <option value="female" ${(p.gender||'')==='female'?'selected':''}>Kadın</option>
           <option value="male" ${(p.gender||'')==='male'?'selected':''}>Erkek</option>
         </select>
@@ -12804,8 +13363,8 @@ function filterEditableExSugg(query, di, ei){
   sugg.style.display = 'block';
   sugg.innerHTML = matches.map((e,i)=>`
     <div onclick="selectEditableEx(${di},${ei},${i})" style="padding:9px 12px;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.05)" onmouseover="this.style.background='rgba(232,93,4,.06)'" onmouseout="this.style.background='none'">
-      <div style="font-size:12px;font-weight:500;color:var(--text)">${e.name}</div>
-      <div style="font-size:10px;color:var(--text-muted);margin-top:2px">${e.muscle}</div>
+      <div style="font-size:12px;font-weight:500;color:var(--text)">${escapeHtml(e.name)}</div>
+      <div style="font-size:10px;color:var(--text-muted);margin-top:2px">${escapeHtml(e.muscle)}</div>
     </div>`).join('');
 }
 
@@ -12840,7 +13399,7 @@ function renderEditableProg(desc){
       <div style="background:var(--surface2);border-radius:8px;padding:10px 12px;margin-top:6px">
         <div style="display:grid;grid-template-columns:1fr auto auto auto;gap:6px;align-items:center">
           <div style="position:relative">
-            <input value="${ex.name}" id="epn_${di}_${ei}"
+            <input value="${escapeHtml(ex.name)}" id="epn_${di}_${ei}"
               onchange="editableProg[${di}].exercises[${ei}].name=this.value"
               oninput="filterEditableExSugg(this.value,${di},${ei})"
               onfocus="this.select();filterEditableExSugg('',${di},${ei})"
@@ -12856,18 +13415,18 @@ function renderEditableProg(desc){
           </div>
           <div style="text-align:center">
             <div style="font-size:8px;color:var(--muted);margin-bottom:2px">TEKRAR</div>
-            <input value="${ex.reps}" onchange="editableProg[${di}].exercises[${ei}].reps=this.value"
+            <input value="${escapeHtml(ex.reps)}" onchange="editableProg[${di}].exercises[${ei}].reps=this.value"
               style="background:var(--surface);border:1px solid var(--border);border-radius:4px;color:var(--muted);font-size:11px;width:56px;text-align:center;outline:none;padding:2px">
           </div>
           <button onclick="editableProg[${di}].exercises.splice(${ei},1);renderEditableProg()"
             style="background:none;border:none;color:var(--text-muted);font-size:14px;cursor:pointer;padding:0 4px">✕</button>
         </div>
-        <div style="font-size:9px;color:#ef4444;margin-top:4px" id="em_${di}_${ei}">${ex.muscle||''}</div>
+        <div style="font-size:9px;color:#ef4444;margin-top:4px" id="em_${di}_${ei}">${escapeHtml(ex.muscle||'')}</div>
       </div>`).join('');
     return `<div style="border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:8px">
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:${isRest?'0':'8px'}">
         <span style="font-size:9px;color:var(--muted);width:24px">${day.day.substring(0,3)}</span>
-        <input value="${day.name}" onchange="editableProg[${di}].name=this.value"
+        <input value="${escapeHtml(day.name)}" onchange="editableProg[${di}].name=this.value"
           style="flex:1;background:none;border:none;border-bottom:1px solid rgba(255,255,255,.1);color:var(--text);font-size:12px;font-weight:600;outline:none;padding:2px 0">
         ${!isRest?`<button onclick="editableProg[${di}].exercises.push({name:'Yeni Egzersiz',muscle:'',sets:3,reps:'12',restSec:90,tip:null});renderEditableProg()" 
           style="background:rgba(232,93,4,.08);border:1px solid rgba(232,93,4,.2);border-radius:6px;color:var(--acc);font-size:10px;padding:3px 8px;cursor:pointer">+ Ekle</button>`:''}
@@ -12889,8 +13448,7 @@ async function applyEditableProgram(){
   const p = activeProfile();
   if(!p||!editableProg) return;
   if(!confirm('Mevcut programın silinecek. Devam?')) return;
-  programs[p.id] = editableProg;
-  await saveProgram(p.id);
+  if(!(await replaceProgram(p.id, editableProg))) return;
   curDay = new Date().getDay()===0?6:new Date().getDay()-1;
   curDayOffset = 0;
   showScreen('workout', navBtnFor('workout'));

@@ -14,6 +14,7 @@
 //
 // Çalıştırmak için: node tests/weight_comma_decimal.test.js
 
+require('./_globals');
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
@@ -129,7 +130,7 @@ function markupHasWeightInputAsText() {
     };
     const fakeDoc = { getElementById: (id) => elements[id] || null };
     const factory = new Function(
-      'setCache', 'document', 'activeProgram', 'effectiveDay', 'startRest', 'logSetHistory',
+      'setCache', 'document', 'activeProgram', 'effectiveDay', 'startRest', 'syncSetHistory',
       'loadWorkoutTimer', 'startWorkoutTimer', 'openRIRPopup', 'closeRIRPopup',
       'renderDayTabs', 'saveSetImmediate', 'autoFinishIfAllSetsDone', 'lastSetSaveError',
       extractFunction('parseWeightStr') + '\n' + extractFunction('toggleSet') + '\nreturn toggleSet;'

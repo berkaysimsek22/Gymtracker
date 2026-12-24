@@ -28,6 +28,7 @@ function constant(name) {
   const m = new RegExp('^(const|let) ' + name + ' ?= ?', 'm').exec(src);
   if (!m) throw new Error('sabit yok: ' + name);
   const i = m.index + m[0].length, open = src[i];
+  // '{' / '[' ile başlamıyorsa (sayı, metin, new Set(...)) ilk ';'e kadar
   const end = open === '{' ? scanBalanced(i, '{', '}') : open === '[' ? scanBalanced(i, '[', ']') : src.indexOf(';', i);
   return src.slice(m.index, end) + ';';
 }

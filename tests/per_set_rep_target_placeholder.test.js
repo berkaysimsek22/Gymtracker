@@ -14,6 +14,7 @@
 //
 // Çalıştırmak için: node tests/per_set_rep_target_placeholder.test.js
 
+require('./_globals');
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');

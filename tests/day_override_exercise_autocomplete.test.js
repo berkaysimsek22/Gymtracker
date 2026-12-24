@@ -12,6 +12,7 @@
 //
 // Çalıştırmak için: node tests/day_override_exercise_autocomplete.test.js
 
+require('./_globals');
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');

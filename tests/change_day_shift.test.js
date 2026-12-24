@@ -11,6 +11,7 @@
 //
 // Çalıştırmak için: node tests/change_day_shift.test.js
 
+require('./_globals');
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');

@@ -26,6 +26,35 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
+const MAX_BODY_BYTES = 6 * 1024 * 1024; // istemci fotografi kuculttugu icin fazlasiyla yeterli
+const MAX_OUTPUT_TOKENS = 2048;
+const MAX_REQUESTS_PER_MINUTE = 15;
+const MAX_REQUESTS_PER_DAY = 200;
+
+// Kullanici basina istek sayaci bellekte tutulur: fonksiyon yeniden baslayinca
+// sifirlanir ve paralel kopyalar birbirini gormez. Tek hesabin art arda istekle
+// faturayi buyutmesini frenler; kesin kota icin Google tarafinda limit koy.
+const hits = new Map<string, number[]>();
+function overLimit(userId: string, now: number): boolean {
+  const dayAgo = now - 86_400_000;
+  const list = (hits.get(userId) ?? []).filter((t) => t > dayAgo);
+  const lastMinute = list.filter((t) => t > now - 60_000).length;
+  if (lastMinute >= MAX_REQUESTS_PER_MINUTE || list.length >= MAX_REQUESTS_PER_DAY) {
+    hits.set(userId, list);
+    return true;
+  }
+  list.push(now);
+  hits.set(userId, list);
+  return false;
+}
+
+function reject(status: number, message: string): Response {
+  return new Response(JSON.stringify({ error: { message } }), {
+    status,
+    headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+  });
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: CORS_HEADERS });
@@ -62,15 +91,29 @@ Deno.serve(async (req: Request) => {
     );
   }
 
-  let body: unknown;
-  try {
-    body = await req.json();
-  } catch {
-    return new Response(
-      JSON.stringify({ error: { message: "Istek govdesi gecerli JSON degil." } }),
-      { status: 400, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } },
-    );
+  if (overLimit(userData.user.id, Date.now())) {
+    return reject(429, "Cok fazla istek gonderdin, biraz sonra tekrar dene.");
   }
+
+  const raw = await req.text();
+  if (raw.length > MAX_BODY_BYTES) return reject(413, "Fotograf cok buyuk.");
+  let input: { contents?: unknown; generationConfig?: Record<string, unknown> };
+  try {
+    input = JSON.parse(raw);
+  } catch {
+    return reject(400, "Istek govdesi gecerli JSON degil.");
+  }
+  if (!Array.isArray(input?.contents)) return reject(400, "Istek govdesinde contents yok.");
+  // Yalniz uygulamanin kullandigi alanlar iletilir.
+  const config = input.generationConfig ?? {};
+  const body = {
+    contents: input.contents,
+    generationConfig: {
+      ...config,
+      maxOutputTokens: Math.min(Number(config.maxOutputTokens) || MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS),
+      candidateCount: 1,
+    },
+  };
 
   const geminiRes = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
