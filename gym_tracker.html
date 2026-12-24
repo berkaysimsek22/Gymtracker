@@ -45,6 +45,7 @@ try{
   --r:16px;--r-sm:10px;--r-lg:24px;
   --sp-xs:4px;--sp-sm:8px;--sp-md:16px;--sp-lg:24px;--sp-xl:32px;
   --card-shadow:0 4px 24px rgba(0,0,0,.4);
+  --body-base:#262626;--body-detail:#303030;--body-muscle:#3d3d3d;
 }
 /* Acik tema - elle secilince data-theme="light" olarak isaretlenir ve
    localStorage'a yazilir (bkz. toggleTheme()); hic secim yapilmamissa
@@ -55,6 +56,7 @@ try{
   --acc:#5a9e00;--acc-dim:rgba(90,158,0,0.12);--acc-border:rgba(90,158,0,0.3);
   --text:#111111;--text-sub:#555555;--text-muted:#888888;
   --card-shadow:0 2px 12px rgba(0,0,0,.08);
+  --body-base:#dcdcdc;--body-detail:#cfcfcf;--body-muscle:#c2c2c2;
 }
 @media (prefers-color-scheme: light){
   :root:not([data-theme="dark"]){
@@ -63,6 +65,7 @@ try{
     --acc:#5a9e00;--acc-dim:rgba(90,158,0,0.12);--acc-border:rgba(90,158,0,0.3);
     --text:#111111;--text-sub:#555555;--text-muted:#888888;
     --card-shadow:0 2px 12px rgba(0,0,0,.08);
+    --body-base:#dcdcdc;--body-detail:#cfcfcf;--body-muscle:#c2c2c2;
   }
 }
 /* ── "PERFORMANCE IDENTITY" tasarim sistemi ──
@@ -949,6 +952,11 @@ function localDateStr(d) {
 }
 function todayStr() { return localDateStr(); }
 function dc(o) { return JSON.parse(JSON.stringify(o)); }
+// Kullanıcıdan (ya da dış servisten) gelen her metin, innerHTML'e ya da bir
+// HTML özniteliğine girmeden önce buradan geçmeli.
+function escapeHtml(v) {
+  return String(v ?? '').replace(/[&<>\x22\x27\x60]/g, c => '&#'+c.charCodeAt(0)+';');
+}
 function isAdmin() { return currentUser?.email === ADMIN_EMAIL; }
 function activeProfile() { return viewingProfile || currentProfile; }
 
@@ -3921,7 +3929,7 @@ async function renderDayContent(di, skipFetch) {
     <div class="day-head-right">
       <span style="font-size:11px;color:${pct===100?'var(--acc)':'var(--muted)'}">${pct}%</span>
       <button class="btn btn-outline btn-sm" id="woTimerPill" onclick="toggleWorkoutTimer('${uid}',${di})" title="Antrenman süresi — manuel başlat/durdur, ilk set işaretlenince de otomatik başlar">⏱ Başlat</button>
-      <button class="btn btn-outline btn-sm" onclick="showDayMuscleMap(${di})" title="Kas Haritası" style="padding:4px 8px;line-height:0">${miniBodyIcon(dayMuscleSets)}</button>
+      <button class="btn btn-outline btn-sm" onclick="showDayMuscleMap(${di})" title="Kas Haritası" aria-label="Çalışan kasları göster" style="--body-base:var(--text-muted);--body-detail:var(--text-muted);--body-muscle:var(--text-muted);padding:4px 5px;line-height:0;gap:1px;display:inline-flex;align-items:center">${miniBodyIcon(dayMuscleSets)}</button>
       ${isDayDoneThisWeek(day.name, di)?
         '<button class="finish-day-btn" onclick="confirmUnfinishDay('+di+')" style="background:rgba(52,211,153,.15);border-color:rgba(52,211,153,.3);color:#34d399" title="Tamamlanmayı kaldır">✓ Tamamlandı</button>':
         '<button class="finish-day-btn" onclick="confirmFinishDay('+di+')">🏁 Günü Tamamla</button>'
@@ -9256,54 +9264,14 @@ function renderProgramMuscleAnalysis(){
   const evolSettings = getEffectiveVolumeSettings();
   const evolSchedule = _pmaMode==='daily' ? [_woSchedule[_pmaDayIdx]].filter(Boolean) : _woSchedule;
   const volumes = computePlannedEffectiveMuscleVolume(evolSchedule, evolSettings.coef);
-  const attrsFor = (id) => {
-    const v = volumes[id] || {effective:0};
-    const isSel = _pmaSelected===id;
-    return `fill="${muscleVolumeColor(v.effective)}" stroke="${isSel?'#e85d04':'#000'}" stroke-width="${isSel?2.5:1}" style="cursor:pointer" onclick="selectPmaMuscle('${id}')"`;
-  };
-  const front = `<svg viewBox="0 0 120 260" width="130" xmlns="http://www.w3.org/2000/svg">
-    <ellipse cx="60" cy="22" rx="16" ry="18" fill="#2a2a2a" stroke="#444" stroke-width="1"/>
-    <rect x="54" y="36" width="12" height="10" rx="4" fill="#2a2a2a" stroke="#444" stroke-width="1"/>
-    <rect x="30" y="44" width="60" height="50" rx="6" ${attrsFor('pectoral')}/>
-    <rect x="38" y="94" width="44" height="40" rx="4" ${attrsFor('abs')}/>
-    <line x1="60" y1="94" x2="60" y2="134" stroke="#0008" stroke-width="1.5" pointer-events="none"/>
-    <line x1="38" y1="107" x2="82" y2="107" stroke="#0008" stroke-width="1.5" pointer-events="none"/>
-    <line x1="38" y1="120" x2="82" y2="120" stroke="#0008" stroke-width="1.5" pointer-events="none"/>
-    <ellipse cx="23" cy="52" rx="10" ry="13" ${attrsFor('front_delt')}/>
-    <ellipse cx="97" cy="52" rx="10" ry="13" ${attrsFor('front_delt')}/>
-    <ellipse cx="14" cy="58" rx="7" ry="9" ${attrsFor('side_delt')}/>
-    <ellipse cx="106" cy="58" rx="7" ry="9" ${attrsFor('side_delt')}/>
-    <rect x="9" y="68" width="12" height="28" rx="5" ${attrsFor('biceps')}/>
-    <rect x="99" y="68" width="12" height="28" rx="5" ${attrsFor('biceps')}/>
-    <rect x="3" y="70" width="5" height="22" rx="2" ${attrsFor('brachialis')}/>
-    <rect x="112" y="70" width="5" height="22" rx="2" ${attrsFor('brachialis')}/>
-    <rect x="6" y="96" width="12" height="24" rx="4" fill="#1e1e1e" stroke="#333" stroke-width="1"/>
-    <rect x="102" y="96" width="12" height="24" rx="4" fill="#1e1e1e" stroke="#333" stroke-width="1"/>
-    <rect x="32" y="136" width="24" height="52" rx="8" ${attrsFor('quad')}/>
-    <rect x="64" y="136" width="24" height="52" rx="8" ${attrsFor('quad')}/>
-    <rect x="33" y="200" width="20" height="38" rx="6" ${attrsFor('calves')}/>
-    <rect x="67" y="200" width="20" height="38" rx="6" ${attrsFor('calves')}/>
-  </svg>`;
-  const back = `<svg viewBox="0 0 120 260" width="130" xmlns="http://www.w3.org/2000/svg">
-    <ellipse cx="60" cy="22" rx="16" ry="18" fill="#2a2a2a" stroke="#444" stroke-width="1"/>
-    <path d="M38,44 L82,44 L76,60 L44,60 Z" ${attrsFor('traps')}/>
-    <rect x="44" y="60" width="32" height="34" rx="3" ${attrsFor('rhomboid')}/>
-    <path d="M30,54 Q15,80 22,110 L30,94 Z" ${attrsFor('lat')}/>
-    <path d="M90,54 Q105,80 98,110 L90,94 Z" ${attrsFor('lat')}/>
-    <rect x="38" y="94" width="44" height="30" rx="4" fill="#1a1a1a" stroke="#333" stroke-width="1" pointer-events="none"/>
-    <ellipse cx="23" cy="52" rx="10" ry="13" ${attrsFor('rear_delt')}/>
-    <ellipse cx="97" cy="52" rx="10" ry="13" ${attrsFor('rear_delt')}/>
-    <rect x="8" y="68" width="14" height="28" rx="6" ${attrsFor('triceps')}/>
-    <rect x="98" y="68" width="14" height="28" rx="6" ${attrsFor('triceps')}/>
-    <rect x="6" y="96" width="12" height="24" rx="4" fill="#1e1e1e" stroke="#333" stroke-width="1"/>
-    <rect x="102" y="96" width="12" height="24" rx="4" fill="#1e1e1e" stroke="#333" stroke-width="1"/>
-    <ellipse cx="44" cy="138" rx="18" ry="16" ${attrsFor('glute')}/>
-    <ellipse cx="76" cy="138" rx="18" ry="16" ${attrsFor('glute')}/>
-    <rect x="32" y="150" width="24" height="46" rx="8" ${attrsFor('hamstring')}/>
-    <rect x="64" y="150" width="24" height="46" rx="8" ${attrsFor('hamstring')}/>
-    <rect x="33" y="200" width="20" height="38" rx="6" ${attrsFor('calves')}/>
-    <rect x="67" y="200" width="20" height="38" rx="6" ${attrsFor('calves')}/>
-  </svg>`;
+  const colors={}, groupOf={};
+  ANALYSIS_MUSCLE_GROUPS.forEach(g=>{
+    const level = muscleHeatLevel(volumes[g.id]?.effective, 'week');
+    (BODY_KEYS_FOR_GROUP[g.id]||[g.id]).forEach(m=>{ groupOf[m]=g.id; if(level>=0) colors[m]=MUSCLE_HEAT_COLORS[level]; });
+  });
+  const attrsFor = m => `onclick="selectPmaMuscle('${groupOf[m]}')" style="cursor:pointer${_pmaSelected===groupOf[m]?';stroke:var(--text);stroke-width:1.6':''}"`;
+  const front = bodySvg('front',140,colors,attrsFor);
+  const back = bodySvg('back',140,colors,attrsFor);
   const dayOptions = (_woSchedule||[]).map((d,i)=>`<option value="${i}" ${i===_pmaDayIdx?'selected':''} ${d.type==='rest'?'disabled':''}>${d.day?d.day+' · ':''}${d.name}${d.type==='rest'?' (Dinlenme)':''}</option>`).join('');
   const dayPicker = _pmaMode==='daily' ? `<select onchange="setPmaDay(this.value)" style="width:100%;margin-bottom:12px;padding:8px;border-radius:8px;background:var(--surface2);border:1px solid var(--border);color:var(--text);font-size:12px">${dayOptions}</select>` : '';
   let detailHtml = '';
@@ -9313,23 +9281,19 @@ function renderProgramMuscleAnalysis(){
     const exEntries = Object.entries(v.exercises);
     const exList = exEntries.length ? exEntries.map(([n,s])=>{
       const parts=[]; if(s.direct) parts.push(s.direct+' direkt'); if(s.indirect) parts.push(s.indirect+' dolaylı');
-      return `<div style="display:flex;justify-content:space-between;font-size:11px;padding:4px 0;border-bottom:1px solid var(--border)"><span>${n}</span><span style="color:var(--text-muted)">${parts.join(' + ')}</span></div>`;
+      return `<div style="display:flex;justify-content:space-between;font-size:11px;padding:4px 0;border-bottom:1px solid var(--border)"><span>${escapeHtml(n)}</span><span style="color:var(--text-muted)">${parts.join(' + ')}</span></div>`;
     }).join('') : '<div class="empty-state" style="padding:8px 0">Bu kas grubunu çalıştıran hareket yok.</div>';
     detailHtml = `<div style="background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-top:14px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
         <div style="font-weight:700;font-size:13px">${g.label}</div>
-        <div style="font-size:12px;font-weight:700;color:${muscleVolumeColor(v.effective)}">${v.effective} efektif set${_pmaMode==='weekly'?'/hafta':''} · ${muscleVolumeLabel(v.effective)}</div>
+        <div style="font-size:12px;font-weight:700;color:var(--text)">${v.effective} efektif set${_pmaMode==='weekly'?'/hafta':''} · ${muscleVolumeLabel(v.effective)}</div>
       </div>
       ${exList}
     </div>`;
   }
-  const legend = `<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:10px;font-size:9px;color:var(--text-muted)">
-    <span><span style="color:#3a3a3a">■</span> Yok</span>
-    <span><span style="color:#eab308">■</span> Az (1-5)</span>
-    <span><span style="color:#f97316">■</span> Orta (6-12)</span>
-    <span><span style="color:#22c55e">■</span> Yoğun (13-20)</span>
-    <span><span style="color:#ef4444">■</span> Çok Yoğun (20+)</span>
-  </div>`;
+  const legend = `<div style="display:flex;gap:6px 14px;flex-wrap:wrap;justify-content:center;margin-top:12px;font-size:11px;color:var(--text-sub)">${
+    [['Az (1-5)',0],['Orta (6-12)',1],['Yoğun (13-20)',2],['Çok Yoğun (20+)',3]].map(([l,c])=>`<span style="display:inline-flex;align-items:center;gap:6px"><i style="width:10px;height:10px;border-radius:3px;background:${MUSCLE_HEAT_COLORS[c]}"></i>${l}</span>`).join('')
+  }</div>${_pmaSelected?'':'<div style="text-align:center;font-size:12px;color:var(--text-sub);margin-top:8px">Ayrıntı için bir kasa dokun.</div>'}`;
   // Asagidaki "Etkili Hacim" bolugu de ARTIK AYNI volumes/evolSettings'i
   // (yukarida hesaplandi) kullanıyor - ayrı bir ikinci hesaplama YOK, tek
   // kaynak tek sayı.
@@ -9345,7 +9309,7 @@ function renderProgramMuscleAnalysis(){
   const modal=document.createElement('div');
   modal.id='pmaModal';
   modal.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;z-index:600;padding:16px;overflow-y:auto';
-  modal.innerHTML = `<div style="background:#141414;border:1px solid rgba(232,93,4,.2);border-radius:16px;padding:22px;max-width:420px;width:100%;max-height:92vh;overflow-y:auto">
+  modal.innerHTML = `<div style="background:var(--surface);color:var(--text);border:1px solid var(--border-strong);border-radius:var(--r-lg);padding:20px;max-width:420px;width:100%;max-height:92vh;overflow-y:auto">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
       <h3 style="font-family:'Inter',sans-serif;font-weight:700;font-size:20px;letter-spacing:.5px">📊 Kas Grubu Analizi</h3>
       <button onclick="document.getElementById('pmaModal').remove()" style="background:none;border:none;color:var(--text-muted);font-size:20px;cursor:pointer">✕</button>
@@ -9356,8 +9320,8 @@ function renderProgramMuscleAnalysis(){
     </div>
     ${dayPicker}
     <div style="display:flex;gap:14px;justify-content:center">
-      <div style="text-align:center"><div style="font-size:9px;color:var(--text-muted);text-transform:uppercase;letter-spacing:1px;margin-bottom:6px">Ön</div>${front}</div>
-      <div style="text-align:center"><div style="font-size:9px;color:var(--text-muted);text-transform:uppercase;letter-spacing:1px;margin-bottom:6px">Arka</div>${back}</div>
+      <div style="text-align:center">${front}<div style="font-size:12px;color:var(--text-sub);margin-top:4px">Ön</div></div>
+      <div style="text-align:center">${back}<div style="font-size:12px;color:var(--text-sub);margin-top:4px">Arka</div></div>
     </div>
     ${legend}
     ${detailHtml}
@@ -9710,57 +9674,79 @@ function selectExercise(ex){
   showMuscleVisual(ex.muscles||[]);
 }
 
-// Kas haritasi onizlemesinde ve kucuk "yogunluk adami" ikonunda (bkz.
-// miniBodyIcon) AYNI on-vucut SVG'si, sadece farkli genislikte - renk ve
-// yapi tek yerde tutulsun diye.
-const MUSCLE_ICON_COLORS={
-  glute_max:'#e85d04',glute_med:'#a8d400',
-  quad:'#38b6ff',hamstring:'#1a8fd1',
-  chest:'#ff5c38',lat:'#ff8c69',mid_back:'#ff6b4a',
-  front_delt:'#f7c948',side_delt:'#f7a800',rear_delt:'#c47d00',
-  biceps:'#c084fc',triceps:'#9333ea',
-  abs:'#34d399',calves:'#10b981'
-};
-function bodyFrontSvg(width, activeMuscles){
-  const getC=(m)=>MUSCLE_ICON_COLORS[m]||'#e85d04';
-  return `<svg viewBox="0 0 120 260" width="${width}" xmlns="http://www.w3.org/2000/svg">
-    <!-- Head -->
-    <ellipse cx="60" cy="22" rx="16" ry="18" fill="#2a2a2a" stroke="#444" stroke-width="1"/>
-    <!-- Neck -->
-    <rect x="54" y="36" width="12" height="10" rx="4" fill="#2a2a2a" stroke="#444" stroke-width="1"/>
-    <!-- Chest/Torso -->
-    <rect x="30" y="44" width="60" height="50" rx="6" fill="${activeMuscles.includes('chest')?getC('chest'):'#222'}" stroke="#333" stroke-width="1" opacity="0.9"/>
-    <!-- Abs -->
-    <rect x="38" y="94" width="44" height="40" rx="4" fill="${activeMuscles.includes('abs')?getC('abs'):'#1e1e1e'}" stroke="#333" stroke-width="1"/>
-    <!-- Abs grid lines -->
-    <line x1="60" y1="94" x2="60" y2="134" stroke="#2a2a2a" stroke-width="1.5"/>
-    <line x1="38" y1="107" x2="82" y2="107" stroke="#2a2a2a" stroke-width="1.5"/>
-    <line x1="38" y1="120" x2="82" y2="120" stroke="#2a2a2a" stroke-width="1.5"/>
-    <!-- Front Delts -->
-    <ellipse cx="23" cy="52" rx="10" ry="13" fill="${activeMuscles.includes('front_delt')?getC('front_delt'):'#222'}" stroke="#333" stroke-width="1"/>
-    <ellipse cx="97" cy="52" rx="10" ry="13" fill="${activeMuscles.includes('front_delt')?getC('front_delt'):'#222'}" stroke="#333" stroke-width="1"/>
-    <!-- Side Delts -->
-    <ellipse cx="16" cy="58" rx="8" ry="10" fill="${activeMuscles.includes('side_delt')?getC('side_delt'):'#1e1e1e'}" stroke="#333" stroke-width="1"/>
-    <ellipse cx="104" cy="58" rx="8" ry="10" fill="${activeMuscles.includes('side_delt')?getC('side_delt'):'#1e1e1e'}" stroke="#333" stroke-width="1"/>
-    <!-- Biceps -->
-    <rect x="8" y="68" width="14" height="28" rx="6" fill="${activeMuscles.includes('biceps')?getC('biceps'):'#222'}" stroke="#333" stroke-width="1"/>
-    <rect x="98" y="68" width="14" height="28" rx="6" fill="${activeMuscles.includes('biceps')?getC('biceps'):'#222'}" stroke="#333" stroke-width="1"/>
-    <!-- Forearms -->
-    <rect x="6" y="96" width="12" height="24" rx="4" fill="#1e1e1e" stroke="#333" stroke-width="1"/>
-    <rect x="102" y="96" width="12" height="24" rx="4" fill="#1e1e1e" stroke="#333" stroke-width="1"/>
-    <!-- Quads -->
-    <rect x="32" y="136" width="24" height="52" rx="8" fill="${activeMuscles.includes('quad')?getC('quad'):'#1e1e1e'}" stroke="#333" stroke-width="1"/>
-    <rect x="64" y="136" width="24" height="52" rx="8" fill="${activeMuscles.includes('quad')?getC('quad'):'#1e1e1e'}" stroke="#333" stroke-width="1"/>
-    <!-- Calves front -->
-    <rect x="33" y="200" width="20" height="38" rx="6" fill="${activeMuscles.includes('calves')?getC('calves'):'#1a1a1a'}" stroke="#333" stroke-width="1"/>
-    <rect x="67" y="200" width="20" height="38" rx="6" fill="${activeMuscles.includes('calves')?getC('calves'):'#1a1a1a'}" stroke="#333" stroke-width="1"/>
-  </svg>`;
+// ── VÜCUT HARİTASI ──
+// Özgün çizim, 200 birim genişlik, x=100 simetri ekseni. Her kas SOL yarı
+// için tanımlı; sağ yarı mirrorBodyPath ile üretilir, böylece iki taraf
+// birbirinden kayamaz. Anahtarlar EXERCISE_DB'nin 'muscles' etiketleri.
+const BODY_HEAD_PATH = 'M100 7 C86 7 79 17 80 32 C80 36 81 40 82 43 C84 52 91 62 100 62';
+const BODY_OUTLINE_PATH = 'M100 54 L89 52 C90 63 89 70 84 75 C76 81 64 81 56 85 C45 90 41 101 41 114 C40 126 37 136 35 148 C32 160 28 169 26 181 C23 195 22 208 20 220 C16 228 14 238 17 247 C20 254 27 253 29 246 C31 239 32 231 31 222 C37 208 44 194 47 180 C49 168 53 156 56 144 C58 136 59 129 60 122 C62 135 67 148 70 160 C72 172 70 184 67 196 C62 212 61 232 63 252 C65 274 68 290 70 304 C69 318 66 332 68 348 C70 366 75 382 77 396 C75 404 68 409 69 414 C73 419 89 419 92 412 C93 404 91 396 92 388 C95 368 98 350 96 332 C95 320 95 312 96 302 C99 280 100 250 100 226';
+const BODY_MUSCLE_PATHS = {
+front:{
+ traps:['M89 63 C88 71 83 77 73 81 C81 84 90 85 96 87 C95 79 92 70 89 63'],
+ front_delt:['M74 85 C66 83 59 85 55 89 C52 101 52 113 56 123 C64 115 70 101 74 85'],
+ side_delt:['M52 91 C45 95 43 104 43 114 C43 121 44 127 46 131 C49 129 52 127 54 125 C50 113 50 101 52 91'],
+ chest:['M98 91 C90 87 82 86 77 87 C73 101 67 113 59 122 C61 132 70 138 82 137 C90 136 96 133 98 128'],
+ biceps:['M56 128 C50 131 46 137 44 145 C42 153 42 160 44 166 C49 165 53 159 55 151 C57 143 58 135 56 128'],
+ triceps:['M45 134 C40 140 37 149 36 157 C36 162 38 165 41 166 C39 155 41 144 45 134'],
+ forearm:['M36 169 C31 178 28 191 26 204 C25 211 24 216 24 219 L30 220 C35 207 42 194 45 181 C46 175 46 171 44 169 C41 170 38 170 36 169'],
+ abs:['M98 140 L98 152 C94 153 88 153 85 152 C84 147 85 143 87 141 C91 140 95 139 98 140','M98 155 L98 168 C94 169 88 169 85 168 L84.5 155 C88 156 94 156 98 155','M98 171 L98 184 C94 185 90 185 86 184 L85 171 C88 172 94 172 98 171','M98 187 L98 216 C93 210 88 200 86 187 C90 188 94 188 98 187'],
+ quad:['M67 204 C62 224 63 252 67 274 C69 285 72 292 75 296 C77 280 77 250 74 226 C73 217 70 209 67 204','M71 203 C77 218 80 244 80 268 C80 280 79 289 78 296 C84 294 88 284 89 270 C90 246 86 220 71 203','M91 262 C93 275 90 287 84 297 C88 303 94 300 95 292 C97 282 96 270 91 262'],
+ calves:['M72 316 C68 330 68 346 72 362 C75 352 76 334 74 317','M93 319 C97 334 96 352 91 372 C88 356 88 336 90 319'],
+},
+back:{
+ traps:['M98.5 60 L90 62 C90 72 84 78 73 82 C81 87 87 96 91 109 C93 120 96 130 98.5 139'],
+ rear_delt:['M69 84 C58 85 49 90 45 100 C43 109 43 118 45 126 C54 117 64 107 74 95 C74 90 72 86 69 84'],
+ mid_back:['M76 97 C82 101 86 109 89 121 C80 120 70 115 65 109 C69 105 73 101 76 97'],
+ lat:['M63 112 C70 119 81 123 90 124 C94 134 97 143 98.5 151 C94 164 88 172 82 178 C76 170 70 157 67 143 C64 133 62 122 63 112'],
+ triceps:['M46 129 C41 137 38 148 37 158 C39 163 42 166 46 167 C49 157 48 142 46 129','M49 127 C52 141 52 155 49 167 C53 156 58 140 59 121 C55 122 52 124 49 127'],
+ forearm:['M36 169 C31 178 28 191 26 204 C25 211 24 216 24 219 L30 220 C35 207 42 194 45 181 C46 176 46 172 45 170 C42 171 38 171 36 169'],
+ glute_med:['M73 179 C70 186 68 194 66 202 C74 195 84 193 95 200 C89 191 81 184 73 179'],
+ glute_max:['M65 206 C73 198 88 198 98.5 206 L98.5 232 C92 240 76 242 66 234 C62 226 62 214 65 206'],
+ hamstring:['M65 239 C71 244 77 246 82 245 C82 262 80 284 74 302 C69 290 64 262 65 239','M85 245 C90 244 95 242 98.5 238 C99 260 97 284 93 304 C87 298 83 286 85 245'],
+ calves:['M73 312 C67 324 67 340 71 353 C75 360 80 360 82 354 C83 340 82 324 80 313','M84 313 C84 330 84 344 86 358 C91 362 94 352 96 340 C97 328 95 318 92 311','M75 364 C77 376 79 386 81 394 L89 394 C91 384 92 374 92 365 C86 367 80 367 75 364'],
 }
-// Gun basligindaki "Kas Haritası" butonu icin - emoji yerine, o gun
-// calisilacak kaslari onizleyen KUCUK bir vucut ikonu (ayni on-vucut SVG'si,
-// kucultulmus).
+};
+const BODY_DETAIL_PATHS = {
+front:['M62 130 C64 146 70 156 72 166 C74 177 72 186 70 195 C75 200 80 204 85 206 C83 192 82 168 82 141 C75 141 67 137 62 130','M80 212 C87 216 93 221 97 228 C98 246 97 264 96 274 C92 256 89 234 80 212','M77 302 C80 299 88 301 91 305 C92 311 89 316 84 316 C79 315 76 309 77 302'],
+back:['M98.5 157 C96 168 91 175 86 181 C89 188 94 194 98.5 198']
+};
+function mirrorBodyPath(d){
+  return d.replace(/(-?[\d.]+) (-?[\d.]+)/g, (_,x,y)=>(Math.round((200-parseFloat(x))*10)/10)+' '+y);
+}
+function bothSides(d){ return d+' Z '+mirrorBodyPath(d)+' Z'; }
+// EXERCISE_DB'de trapez için ayrı etiket yok, 'mid_back' ikisini de kapsar.
+function withTraps(colors){ return colors.mid_back && !colors.traps ? {...colors, traps:colors.mid_back} : colors; }
+// ANALYSIS_MUSCLE_GROUPS kimliği -> figürdeki kas(lar)
+const BODY_KEYS_FOR_GROUP = {
+  pectoral:['chest'], rhomboid:['mid_back'], brachialis:['forearm'], glute:['glute_max','glute_med']
+};
+// attrs(kas): dokunulabilir harita için ek öznitelikler (ör. onclick).
+// colors: {kasEtiketi: renk} - listede olmayan kas nötr çizilir.
+function bodySvg(side, width, colors, attrs){
+  colors = withTraps(colors || {});
+  const muscles = Object.entries(BODY_MUSCLE_PATHS[side]).map(([m,paths])=>
+    `<path data-muscle="${m}" d="${paths.map(bothSides).join(' ')}" fill="${colors[m]||'var(--body-muscle)'}" stroke="var(--body-base)" stroke-width="1.2" ${attrs?attrs(m):''}/>`).join('');
+  return `<svg viewBox="8 2 184 420" width="${width}" height="${Math.round(width*420/184)}" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path d="${bothSides(BODY_HEAD_PATH)} ${bothSides(BODY_OUTLINE_PATH)}" fill="var(--body-base)"/><path d="${BODY_DETAIL_PATHS[side].map(bothSides).join(' ')}" fill="var(--body-detail)"/>${muscles}</svg>`;
+}
+// Günün/haftanın set sayısından ısı rengi: tek renk koyulaşır, "çok fazla"
+// ayrı bir tona geçer. Etiketler aşağıdaki hacim ölçeklerinden gelir; renk
+// hiçbir yerde etiketsiz/sayısız kullanılmaz.
+const MUSCLE_HEAT_COLORS = ['#e85d0455','#e85d04a6','#e85d04','#ffb703'];
+function muscleHeatLevel(sets, mode){
+  if(!sets) return -1;
+  const limits = mode==='week' ? [5,12,20] : [4,8,14];
+  const i = limits.findIndex(l=>sets<=l);
+  return i===-1 ? 3 : i;
+}
+function muscleHeatColors(muscleSets, mode){
+  const out={};
+  Object.entries(muscleSets||{}).forEach(([m,sets])=>{ const l=muscleHeatLevel(sets,mode); if(l>=0) out[m]=MUSCLE_HEAT_COLORS[l]; });
+  return out;
+}
+// Gün başlığındaki düğme ikonu: ön + arka, yan yana.
 function miniBodyIcon(muscleSets){
-  return bodyFrontSvg(18, Object.keys(muscleSets||{}));
+  const colors = Object.fromEntries(Object.keys(muscleSets||{}).map(m=>[m,'#e85d04']));
+  return bodySvg('front',14,colors)+bodySvg('back',14,colors);
 }
 
 function showMuscleVisual(activeMuscles, muscleSets, muscleExercises, mode, effResult){
@@ -9781,42 +9767,8 @@ function showMuscleVisual(activeMuscles, muscleSets, muscleExercises, mode, effR
   const modal=document.createElement('div');
   modal.id='muscleVisualModal';
   modal.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;z-index:500;padding:20px';
-  const getC=(m)=>MUSCLE_ICON_COLORS[m]||'#e85d04';
-  // SVG body front
-  const front=bodyFrontSvg(110, activeMuscles);
-  // SVG body back
-  const back=`<svg viewBox="0 0 120 260" width="110" xmlns="http://www.w3.org/2000/svg">
-    <!-- Head -->
-    <ellipse cx="60" cy="22" rx="16" ry="18" fill="#2a2a2a" stroke="#444" stroke-width="1"/>
-    <!-- Traps / Mid back -->
-    <rect x="30" y="44" width="60" height="50" rx="6" fill="${activeMuscles.includes('mid_back')?getC('mid_back'):'#222'}" stroke="#333" stroke-width="1"/>
-    <!-- Lats -->
-    <path d="M30,54 Q15,80 22,110 L30,94 Z" fill="${activeMuscles.includes('lat')?getC('lat'):'#1e1e1e'}" stroke="#333" stroke-width="1"/>
-    <path d="M90,54 Q105,80 98,110 L90,94 Z" fill="${activeMuscles.includes('lat')?getC('lat'):'#1e1e1e'}" stroke="#333" stroke-width="1"/>
-    <!-- Lower back -->
-    <rect x="38" y="94" width="44" height="30" rx="4" fill="#1e1e1e" stroke="#333" stroke-width="1"/>
-    <!-- Rear Delts -->
-    <ellipse cx="23" cy="52" rx="10" ry="13" fill="${activeMuscles.includes('rear_delt')?getC('rear_delt'):'#222'}" stroke="#333" stroke-width="1"/>
-    <ellipse cx="97" cy="52" rx="10" ry="13" fill="${activeMuscles.includes('rear_delt')?getC('rear_delt'):'#222'}" stroke="#333" stroke-width="1"/>
-    <!-- Triceps -->
-    <rect x="8" y="68" width="14" height="28" rx="6" fill="${activeMuscles.includes('triceps')?getC('triceps'):'#222'}" stroke="#333" stroke-width="1"/>
-    <rect x="98" y="68" width="14" height="28" rx="6" fill="${activeMuscles.includes('triceps')?getC('triceps'):'#222'}" stroke="#333" stroke-width="1"/>
-    <!-- Forearms -->
-    <rect x="6" y="96" width="12" height="24" rx="4" fill="#1e1e1e" stroke="#333" stroke-width="1"/>
-    <rect x="102" y="96" width="12" height="24" rx="4" fill="#1e1e1e" stroke="#333" stroke-width="1"/>
-    <!-- Glutes -->
-    <ellipse cx="44" cy="138" rx="16" ry="14" fill="${activeMuscles.includes('glute_max')?getC('glute_max'):'#1e1e1e'}" stroke="#333" stroke-width="1"/>
-    <ellipse cx="76" cy="138" rx="16" ry="14" fill="${activeMuscles.includes('glute_max')?getC('glute_max'):'#1e1e1e'}" stroke="#333" stroke-width="1"/>
-    <!-- Glute Med -->
-    <ellipse cx="34" cy="128" rx="10" ry="9" fill="${activeMuscles.includes('glute_med')?getC('glute_med'):'#1a1a1a'}" stroke="#333" stroke-width="1"/>
-    <ellipse cx="86" cy="128" rx="10" ry="9" fill="${activeMuscles.includes('glute_med')?getC('glute_med'):'#1a1a1a'}" stroke="#333" stroke-width="1"/>
-    <!-- Hamstrings -->
-    <rect x="32" y="150" width="24" height="46" rx="8" fill="${activeMuscles.includes('hamstring')?getC('hamstring'):'#1e1e1e'}" stroke="#333" stroke-width="1"/>
-    <rect x="64" y="150" width="24" height="46" rx="8" fill="${activeMuscles.includes('hamstring')?getC('hamstring'):'#1e1e1e'}" stroke="#333" stroke-width="1"/>
-    <!-- Calves -->
-    <rect x="33" y="200" width="20" height="38" rx="6" fill="${activeMuscles.includes('calves')?getC('calves'):'#1a1a1a'}" stroke="#333" stroke-width="1"/>
-    <rect x="67" y="200" width="20" height="38" rx="6" fill="${activeMuscles.includes('calves')?getC('calves'):'#1a1a1a'}" stroke="#333" stroke-width="1"/>
-  </svg>`;
+  // Set bilgisi yoksa (egzersiz seçim önizlemesi) çalışan kaslar tam renkle gösterilir.
+  const colors = mode ? muscleHeatColors(muscleSets, mode) : Object.fromEntries((activeMuscles||[]).map(m=>[m,MUSCLE_HEAT_COLORS[2]]));
   const ISOLATE_LABEL={
     glute_max:'Glute Maximus',glute_med:'Glute Medius',quad:'Quadriceps',
     hamstring:'Hamstring',chest:'Pectoral',lat:'Latissimus Dorsi',
@@ -9859,7 +9811,7 @@ function showMuscleVisual(activeMuscles, muscleSets, muscleExercises, mode, effR
   // sayi oldugu icin (kullanicinin kriteri) gunluk skalada "İyi", haftalik
   // skalada (Analizi Gör ile ayni, muscleVolumeColor/Label) ise "Orta" -
   // ikisi farkli olcek oldugu icin bu CELISKI degil.
-  const volColor = mode==='week' ? muscleVolumeColor : dailyMuscleVolumeColor;
+  const volColor = sets => MUSCLE_HEAT_COLORS[muscleHeatLevel(sets, mode)] || 'var(--surface3)';
   const volLabel = mode==='week' ? muscleVolumeLabel : dailyMuscleVolumeLabel;
   // Haftalik gorunumde bolgeye gore GRUPLAYIP ozetlemek yerine (ör. "Kol" =
   // Biceps+Triceps toplami) HER KASI AYRI SATIR olarak gosteriyoruz - haftalik
@@ -9870,25 +9822,25 @@ function showMuscleVisual(activeMuscles, muscleSets, muscleExercises, mode, effR
   const buildRowHtml = (titleLabel, subLabel, total, exEntries, rowId, effTotal) => {
     const color = volColor(total);
     const label = volLabel(total);
-    const pct = Math.min(total/20*100, 100);
+    const pct = Math.min(total/(mode==='week'?20:14)*100, 100);
     // Effektif set (direct + indirect*katsayı) - ham set sayısının YANINDA
     // ikincil bilgi olarak gösteriliyor; hesaplanamadıysa (effResult
     // verilmediyse, ör. tekil egzersiz bilgi penceresi) hiç gösterilmez.
     const effHtml = (effTotal!==null && effTotal!==undefined) ? ' <span style="color:var(--text-muted);font-weight:400">('+(Math.round(effTotal*10)/10)+' efektif)</span>' : '';
     const exHtml = exEntries.length ? exEntries.map(([n,v])=>{
       const muscleLabel = v.muscles ? [...v.muscles].map(mid=>ISOLATE_LABEL[mid]||mid).join(' · ') : '';
-      return '<div style="font-size:11px;color:var(--text-sub);padding:3px 0;display:flex;justify-content:space-between;gap:8px">'
-        + '<span>• '+n+(muscleLabel?' <span style="color:var(--text-muted)">('+muscleLabel+')</span>':'')+'</span>'
+      return '<div style="font-size:12px;color:var(--text-sub);padding:4px 0;display:flex;justify-content:space-between;gap:8px">'
+        + '<span>• '+escapeHtml(n)+(muscleLabel?' <span style="color:var(--text-muted)">('+muscleLabel+')</span>':'')+'</span>'
         + '<span style="color:var(--text-muted);white-space:nowrap">'+v.sets+' set</span></div>';
     }).join('') : '<div style="font-size:11px;color:var(--text-muted);padding:3px 0">Hareket bulunamadı</div>';
-    return '<div style="padding:8px 12px;background:rgba(232,93,4,.06);border:1px solid rgba(232,93,4,.18);border-radius:10px;margin-bottom:6px;cursor:pointer" onclick="const d=document.getElementById(\''+rowId+'\');d.style.display=d.style.display===\'block\'?\'none\':\'block\'">'
+    return '<div style="padding:12px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--r-sm);margin-bottom:8px;cursor:pointer" onclick="const d=document.getElementById(\''+rowId+'\');d.style.display=d.style.display===\'block\'?\'none\':\'block\'">'
       + '<div style="display:flex;align-items:center;justify-content:space-between">'
-      + '<span style="font-size:12px;font-weight:700;color:var(--acc)">'+titleLabel+'</span>'
-      + '<span style="font-size:11px;color:var(--text-muted)">'+subLabel+'</span>'
+      + '<span style="font-size:14px;font-weight:700;color:var(--text)">'+titleLabel+'</span>'
+      + '<span style="font-size:12px;color:var(--text-sub)">'+subLabel+'</span>'
       + '</div>'
       + '<div class="nut-bar"><div class="nut-bar-fill" style="width:'+Math.round(pct)+'%;background:'+color+'"></div></div>'
-      + '<div style="font-size:10px;color:'+color+';font-weight:600;margin-top:3px">'+label+' · '+total+' set'+effHtml+'</div>'
-      + '<div id="'+rowId+'" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.08)">'+exHtml+'</div>'
+      + '<div style="font-size:12px;color:var(--text-sub);font-weight:600;margin-top:6px">'+label+' · '+total+' set'+effHtml+'</div>'
+      + '<div id="'+rowId+'" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">'+exHtml+'</div>'
       + '</div>';
   };
   let regionRows;
@@ -9906,23 +9858,24 @@ function showMuscleVisual(activeMuscles, muscleSets, muscleExercises, mode, effR
       return buildRowHtml(region, isolateLabel, info.total, exEntries, 'muscleRegionEx'+i, info.effTotal);
     }).join('') || '<div class="empty-state" style="padding:8px 0">Egzersiz bulunamadı.</div>';
   }
-  const tabsHtml = mode ? '<div style="display:flex;gap:6px;margin-bottom:14px">'
-    + '<button onclick="switchMuscleModalMode(\'day\')" style="flex:1;padding:8px;border-radius:8px;border:1px solid '+(mode==='day'?'#e85d04':'#2a2a2a')+';background:'+(mode==='day'?'rgba(232,93,4,.15)':'#1e1e1e')+';color:'+(mode==='day'?'#e85d04':'#a0a0a0')+';font-size:12px;font-weight:600;cursor:pointer">Günlük</button>'
-    + '<button onclick="switchMuscleModalMode(\'week\')" style="flex:1;padding:8px;border-radius:8px;border:1px solid '+(mode==='week'?'#e85d04':'#2a2a2a')+';background:'+(mode==='week'?'rgba(232,93,4,.15)':'#1e1e1e')+';color:'+(mode==='week'?'#e85d04':'#a0a0a0')+';font-size:12px;font-weight:600;cursor:pointer">Haftalık</button>'
-    + '</div>' : '';
-  modal.innerHTML = '<div style="background:#141414;border:1px solid rgba(232,93,4,.2);border-radius:16px;padding:24px;max-width:380px;width:100%;max-height:88vh;overflow-y:auto">'
-    + '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px">'
-    + '<h3 style="font-family:Inter,sans-serif;font-weight:700;font-size:20px;letter-spacing:.5px">Çalışan Kaslar</h3>'
-    + '<button onclick="document.getElementById(\'muscleVisualModal\').remove()" style="background:none;border:none;color:var(--text-muted);font-size:20px;cursor:pointer">✕</button>'
-    + '</div>'
-    + tabsHtml
-    + '<div style="display:flex;gap:16px;justify-content:center;margin-bottom:16px">'
-    + '<div style="text-align:center"><div style="font-size:9px;color:var(--text-muted);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px">Ön</div>' + front + '</div>'
-    + '<div style="text-align:center"><div style="font-size:9px;color:var(--text-muted);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px">Arka</div>' + back + '</div>'
-    + '</div>'
-    + '<div>' + regionRows + '</div>'
-    + '<button onclick="document.getElementById(\'muscleVisualModal\').remove()" style="width:100%;margin-top:16px;padding:10px;border-radius:8px;background:#e85d04;border:none;color:#0c0c0c;font-weight:700;cursor:pointer;font-size:12px">Kapat & Ekle</button>'
-    + '</div>';
+  const tabBtn=(id,label)=>`<button onclick="switchMuscleModalMode('${id}')" aria-pressed="${mode===id}" style="flex:1;min-height:44px;border-radius:var(--r-sm);border:1px solid ${mode===id?'var(--acc-border)':'var(--border)'};background:${mode===id?'var(--acc-dim)':'var(--surface2)'};color:${mode===id?'var(--acc)':'var(--text-sub)'};font-size:13px;font-weight:600;cursor:pointer">${label}</button>`;
+  const tabsHtml = mode ? `<div style="display:flex;gap:8px;margin-bottom:16px">${tabBtn('day','Günlük')}${tabBtn('week','Haftalık')}</div>` : '';
+  const legendSets = mode==='week' ? [1,6,13,21] : [1,5,9,15];
+  const legendHtml = mode ? `<div style="display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:center;margin-bottom:16px">${legendSets.map(n=>`<span style="display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--text-sub)"><i style="width:10px;height:10px;border-radius:3px;background:${volColor(n)}"></i>${volLabel(n)}</span>`).join('')}</div>` : '';
+  const chipsHtml = `<div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center">${(activeMuscles||[]).map(m=>`<span style="padding:6px 12px;border-radius:999px;background:var(--surface2);border:1px solid var(--border);font-size:12px;font-weight:600">${ISOLATE_LABEL[m]||m}</span>`).join('')}</div>`;
+  const figure=(side,label)=>`<div style="text-align:center">${bodySvg(side,132,colors)}<div style="font-size:12px;color:var(--text-sub);margin-top:4px">${label}</div></div>`;
+  modal.onclick = e=>{ if(e.target===modal) modal.remove(); };
+  modal.innerHTML = `<div role="dialog" aria-label="Çalışan Kaslar" style="background:var(--surface);color:var(--text);border:1px solid var(--border-strong);border-radius:var(--r-lg);padding:20px;max-width:400px;width:100%;max-height:88vh;overflow-y:auto">
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:12px">
+      <div><h3 style="font-weight:700;font-size:20px;letter-spacing:-.2px">Çalışan Kaslar</h3>${mode?`<div style="font-size:12px;color:var(--text-sub);margin-top:2px">${mode==='week'?'Haftalık programdaki':'Bu gündeki'} planlı setler</div>`:''}</div>
+      <button onclick="document.getElementById('muscleVisualModal').remove()" aria-label="Kapat" style="background:none;border:none;color:var(--text-sub);font-size:20px;width:44px;height:44px;margin:-10px -10px 0 0;cursor:pointer">✕</button>
+    </div>
+    ${tabsHtml}
+    <div style="display:flex;gap:12px;justify-content:center;margin-bottom:12px">${figure('front','Ön')}${figure('back','Arka')}</div>
+    ${legendHtml}
+    ${mode ? regionRows : chipsHtml}
+    <button onclick="document.getElementById('muscleVisualModal').remove()" class="btn btn-acc" style="width:100%;min-height:48px;margin-top:16px">Kapat</button>
+  </div>`;
   document.body.appendChild(modal);
 }
 
@@ -10015,9 +9968,12 @@ function dailyMuscleVolumeLabel(sets){
 
 let _muscleModalState = null; // {prog, di, mode:'day'|'week'}
 function showDayMuscleMap(di){
-  const prog = activeProgram();
-  const day = prog[di];
+  // "Bugüne özel" (override) gün, programdaki günün YERİNE geçer: asıl program
+  // o gün "Dinlenme" ise activeProgram()[di] ile düğme sessizce hiçbir şey
+  // yapmıyordu. Haftalık görünümde de aynı gün override'lı hâliyle sayılır.
+  const day = effectiveDay(di);
   if(!day || day.type==='rest') return;
+  const prog = activeProgram().map((d,i)=>i===di ? day : d);
   _muscleModalState = {prog, di, mode:'day'};
   renderMuscleModalForState();
 }
