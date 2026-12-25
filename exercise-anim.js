@@ -317,6 +317,7 @@ const PARTS={
   bupper:{b:[[-8,-4],[1,-11],[10,-6],[12,8],[9,28],[6,46],[4,56],[-4,56],[-6,44],[-8,26],[-9,8]],rd:[[0,-9],[8,-5],[9,8],[3,18],[-5,8],[-7,-3]],tri:[[-5,16],[6,16],[6,34],[0,46],[-4,32]]},
   fthigh:{b:[[-13,0],[-4,-10],[8,-10],[15,4],[16,24],[11,56],[9,76],[0,82],[-9,76],[-10,56],[-14,28]],quad:[[-6,6],[6,2],[12,16],[10,44],[5,66],[-4,66],[-7,44],[-8,20]],add:[[-12,4],[-8,8],[-8,34],[-11,36],[-14,20]],gmed:[[6,-9],[14,2],[15,18],[10,12]]},
   fshank:{b:[[-9,-4],[0,-9],[9,-4],[11,14],[8,40],[5,74],[-5,74],[-7,42],[-10,14]],calf:[[-9,6],[-5,8],[-5,30],[-8,28]]},
+  bfoot:{b:[[-6,-8],[6,-8],[8,4],[7,12],[-7,12],[-8,4]]},
   ffoot:{b:[[-7,-6],[7,-6],[12,8],[12,14],[-8,14],[-9,6]]},
 };
 const NS='http://www.w3.org/2000/svg';
@@ -376,11 +377,14 @@ function part(rootG,name,far,mus,hot){
   const g=el(rootG,'g',{}),q=PARTS[name];
   el(g,'path',{d:blob(q.b),fill:`url(#${far?'xaf':'xan'})`,stroke:'var(--xa-e)','stroke-width':.8});
   if(q.hair) el(g,'path',{d:blob(q.hair),fill:'var(--xa-e)'});
+  if(name==='bhead') [-1,1].forEach(s=>el(g,'ellipse',{cx:s*14.5,cy:-25,rx:3,ry:5.5,fill:'var(--xa-b1)',stroke:'var(--xa-e)','stroke-width':.8}));
   for(const k in q) if(k!=='b'&&k!=='hair'){
     const key=k==='trapsf'?'traps':k, s=mus[key], both=name==='ftorso'||name==='btorso';
     const shapes=both&&!q[k].some(v=>v[0]<0)?[q[k],flip(q[k])]:[q[k]];
     shapes.forEach(sh=>{const e=el(g,'path',{d:blob(sh),fill:s?'var(--xa-a)':'var(--xa-b1)',opacity:s?1:far?.12:.28}); if(s) hot.push([e,far?s*.55:s]);});
   }
+  // Sırt olduğu bir bakışta anlaşılsın: omurga ve kürek kemiği çizgileri
+  if(name==='btorso') el(g,'path',{d:'M0 -88V4M-8 -78C-7 -66 -10 -58 -19 -52M8 -78C7 -66 10 -58 19 -52M-9 2C-6 7 -3 9 0 10C3 9 6 7 9 2',fill:'none',stroke:'var(--xa-e)','stroke-width':1.6,'stroke-linecap':'round',opacity:.75});
   return {g,at(x,y,a,sy=1,sx=1){g.setAttribute('transform',`translate(${x.toFixed(2)} ${y.toFixed(2)}) rotate(${a.toFixed(2)}) scale(${sx} ${sy.toFixed(3)})`);}};
 }
 function buildSide(svg,x,hot){
@@ -425,16 +429,18 @@ function buildSide(svg,x,hot){
 }
 function buildFront(svg,x,hot){
   const [view,pn,o,load='',gear,mus,, ,extra]=x, [kind,pt]=load.split(':'), back=view===B, P=(n,f)=>part(svg,n,f,mus,hot), from=pt?pt.split(',').map(Number):null, base=[170,150];
-  if(gear) GEAR[gear](el(svg,'g',{}));
-  const q0={...FRONT[pn](0,o),...extra}, legsFront=q0.seat, T=back||q0.over?'btorso':'ftorso', U=back||q0.over?'bupper':'fupper';
+  const q0={...FRONT[pn](0,o),...extra}, legsFront=q0.seat, seatOver=back&&legsFront;
+  if(gear&&!seatOver) GEAR[gear](el(svg,'g',{}));
+  const T=back||q0.over?'btorso':'ftorso', U=back||q0.over?'bupper':'fupper';
   const cab=/^f(cable|cross)/.test(kind)?[0,1].map(()=>el(svg,'line',{stroke:'var(--xa-g2)','stroke-width':2.5})):[];
-  const mkLeg=far=>({th:P('fthigh',far),sh:P('fshank',far),ft:P('ffoot',far)}), mkArm=()=>({up:P(U),fo:P('fore'),ha:P('hand')});
+  const mkLeg=far=>({th:P('fthigh',far),sh:P('fshank',far),ft:P(back?'bfoot':'ffoot',far)}), mkArm=()=>({up:P(U),fo:P('fore'),ha:P('hand')});
   let LG=null, to, hd, over=q0.over, lg2=pn==='curtsy'?mkLeg(1):null;
   let AR=null; const itemG=el(null,'g',{}); if(back&&q0.ph!==undefined){AR=[mkArm(),mkArm()];svg.append(itemG);}
   if(back&&legsFront) LG=[mkLeg(1),mkLeg(1)];
   if(!legsFront) LG=[mkLeg(),lg2||mkLeg()];
   if(over){to=P(T);hd=P('bhead');}else{hd=back?null:P('fhead');to=P(T);if(back)hd=P('bhead');}
   if(!LG) LG=[mkLeg(),mkLeg()];
+  if(seatOver) GEAR[gear](el(svg,'g',{}));
   const barG=kind==='fbar'&&el(svg,'g',{}); if(barG){rect(barG,-86,-3,172,6,3,'var(--xa-g2)');[-1,1].forEach(s=>rect(barG,s*86-7,-26,14,52,5,'var(--xa-g)'));}
   if(!AR){AR=[mkArm(),mkArm()];svg.append(itemG);} const items=[];
   if(['db','dbn','kb','disc','fdisc','fpads'].includes(kind)||cab.length){const n=(kind==='kb'||kind==='disc')?1:2;for(let i=0;i<n;i++){const g=el(itemG,'g',{});if(kind==='fpads')rect(g,-7,-34,14,44,6);else drawLoad(g,cab.length?'grip':kind);items.push(g);}}
@@ -473,6 +479,7 @@ function mount(host,key,still){
   defs();
   const svg=el(host,'svg',{viewBox:VB[key]||'0 -6 340 320','aria-hidden':'true'}), hot=[];
   if(key!=='dbfly') rect(svg,-40,305,440,3,1.5,'var(--xa-l)');
+  if(x[0]===B&&!still) el(svg,'text',{x:24,y:12,'font-size':15,'font-weight':600,fill:'var(--xa-g2)'}).textContent='Arkadan görünüm';
   const draw=(x[0]===S?buildSide:buildFront)(svg,x,hot);
   const set=p=>{draw(p);hot.forEach(([e,v])=>e.setAttribute('opacity',(v*(still?1:.62+.38*(x[6]===2?1:p))).toFixed(2)));};
   const mode=x[6], up=mode===1, sym=mode>=2, A=sym?1500:up?1300:2000, H=mode===2?0:300, C=sym?1500:up?2000:1300, E=mode===2?0:mode===3?300:500, T=A+H+C+E;
