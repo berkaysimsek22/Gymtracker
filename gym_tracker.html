@@ -248,6 +248,8 @@ button:active{transform:scale(.97)}
 :root[data-theme="light"]{--xa-a:#e85d04;--xa-b1:#aab2bb;--xa-b2:#6f7882;--xa-f1:#7d8690;--xa-f2:#596169;--xa-e:#4c545c;--xa-g:#3a3f45;--xa-g2:#8b929a;--xa-pad:#c9ced4;--xa-l:#dcdcdc}
 @media (prefers-color-scheme:light){:root:not([data-theme="dark"]){--xa-a:#e85d04;--xa-b1:#aab2bb;--xa-b2:#6f7882;--xa-f1:#7d8690;--xa-f2:#596169;--xa-e:#4c545c;--xa-g:#3a3f45;--xa-g2:#8b929a;--xa-pad:#c9ced4;--xa-l:#dcdcdc}}
 ex-anim{display:block}
+.future-note{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px;padding:12px;border-radius:12px;background:var(--surface2);font-size:12px;color:var(--text-sub)}
+.future-note button{flex-shrink:0;min-height:44px}
 ex-anim svg{display:block;width:100%;height:auto;aspect-ratio:340/320}
 ex-anim:not([still]){max-width:320px;margin:0 auto;min-height:200px}
 .xa-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;font-size:13px;font-weight:600;color:var(--text)}
@@ -1146,6 +1148,9 @@ let viewingProfile = null; // admin viewing another user
 let programs = {}; // userId -> program array (haftalik alternasyon varsa "A haftasi")
 let altPrograms = {}; // userId -> "B haftasi" program array (sadece alternan programlarda dolu)
 let setCache = {}; // key -> set data
+// Geçmiş bir hafta açıkken setCache o haftanın setlerini tutar; bu haftanınki
+// burada bekler. workout_sets'e her zaman bu haftanın setleri yazılır.
+let thisWeekSetCache = null;
 let nutCache = {}; // userId_date -> nutrition data
 let sessionCache = []; // session logs for current view
 // sessionCache sadece EN SON 50 session_logs satırını tutuyor (bkz.
@@ -1537,6 +1542,7 @@ function isWorkoutSetRowStale(row, dayExercises){
   return !!(row.exercise_name && currentExName && row.exercise_name !== currentExName);
 }
 async function loadSetsForDay(userId, dayIdx, dayExercises) {
+  const cache = thisWeekSetCache||setCache;
   const {data, error} = await sb.from('workout_sets').select('*').eq('user_id', userId).eq('day_index', storageDayIndex(userId, dayIdx));
   if(error) console.error('loadSetsForDay error:', error);
   // Get this week's Monday at 00:00
@@ -1578,7 +1584,7 @@ async function loadSetsForDay(userId, dayIdx, dayExercises) {
     // talebinin karsiligi. db_id KORUNUR: sonraki kayit bu satiri yeni
     // egzersizin verisiyle (ve dogru exercise_name ile) dogal olarak devralir.
     const exerciseMismatch = isWorkoutSetRowStale(row, dayExercises);
-    setCache[k] = exerciseMismatch
+    cache[k] = exerciseMismatch
       ? {weight: null, reps: null, note: null, done: false, done_at: null, rir: null, db_id: row.id}
       : {weight: row.weight, reps: row.reps, note: row.note, done: isDone, done_at: row.done_at, rir: row.rir, db_id: row.id, exercise_name: row.exercise_name};
   });
@@ -1589,7 +1595,7 @@ async function loadSetsForDay(userId, dayIdx, dayExercises) {
     const {user_id, day_index, exercise_index, set_index, ...fields} = row;
     const k = userId+'_'+dayIdx+'_'+exercise_index+'_'+set_index;
     const doneAt = row.done_at ? new Date(row.done_at) : null;
-    setCache[k] = {...setCache[k], ...fields, done: !!(row.done && doneAt && doneAt>=monday && doneAt<nextMonday)};
+    cache[k] = {...cache[k], ...fields, done: !!(row.done && doneAt && doneAt>=monday && doneAt<nextMonday)};
   });
   if(staleIds.length){
     sb.from('workout_sets').update({done:false, done_at:null}).in('id', staleIds)
@@ -1826,15 +1832,17 @@ let lastSetSaveError = null;
 // sessizce basarisiz olurdu - 'ts' alaninda yasanmis AYNI bug sinifi).
 let _skipExerciseNameColumn = false;
 function queueSetOffline(userId, dayIdx, exIdx, setIdx, k){
-  if(!setCache[k]) return false;
-  const {db_id, ts, ...fields} = setCache[k];
+  const cache = thisWeekSetCache||setCache;
+  if(!cache[k]) return false;
+  const {db_id, ts, ...fields} = cache[k];
   const row = {...fields, user_id:userId, day_index:storageDayIndex(userId, parseInt(dayIdx)), exercise_index:parseInt(exIdx), set_index:parseInt(setIdx)};
   return enqueueOutbox({id:setOutboxId(userId, row.day_index, row.exercise_index, row.set_index), kind:'set', row});
 }
 async function performSetSave(userId, dayIdx, exIdx, setIdx, k, attempt=1) {
+  const cache = thisWeekSetCache||setCache; // yazım sürerken geçmiş haftaya geçilebilir
   try {
     const storeDi = storageDayIndex(userId, parseInt(dayIdx));
-    // db_id haric, o anki setCache[k]'in TAMAMI yazilir (sadece bu cagriya
+    // db_id haric, o anki cache[k]'in TAMAMI yazilir (sadece bu cagriya
     // ozel 'fields' degil) - yoksa RIR secimi gibi, checkmark'in kendi
     // 600ms'lik debounce'u bitmeden gelen hizli ikinci bir saveSet cagrisi
     // onceki cagrinin (weight/reps/done) alanlarini iptal edip sadece
@@ -1847,11 +1855,11 @@ async function performSetSave(userId, dayIdx, exIdx, setIdx, k, attempt=1) {
     // sadece daha once SUNUCUDAN OKUNMUS (ts cache'e girmis) setlerde
     // olustugu icin, ayni setler HER SEFERINDE, hicbir onceki fix'ten sonra
     // bile duzelmeden basarisiz oluyordu.
-    const {db_id, ts, ...cacheable} = setCache[k];
+    const {db_id, ts, ...cacheable} = cache[k];
     if(_skipExerciseNameColumn) delete cacheable.exercise_name;
     const row = {user_id: userId, day_index: storeDi, exercise_index: parseInt(exIdx), set_index: parseInt(setIdx), ...cacheable};
     let writeError = null, writtenRow = null;
-    if(setCache[k].db_id) {
+    if(cache[k].db_id) {
       // ÖNEMLİ: .select() OLMADAN update() yazımın GERÇEKTEN bir satırı
       // etkileyip etkilemediğini hiç kontrol etmiyordu. Eğer db_id ESKİ/GEÇERSİZ
       // bir satırı gösteriyorsa (ör. o satır arada silinmiş - dedupe script'i
@@ -1864,15 +1872,15 @@ async function performSetSave(userId, dayIdx, exIdx, setIdx, k, attempt=1) {
       // aşağıdaki upsert'e düşüyoruz - o da ESKİ ID'YE değil, benzersiz
       // (user_id+day_index+exercise_index+set_index) slot'a göre doğru satırı
       // bulup/oluşturup kaydı KURTARIYOR.
-      const res = await sb.from('workout_sets').update(row).eq('id', setCache[k].db_id).select();
+      const res = await sb.from('workout_sets').update(row).eq('id', cache[k].db_id).select();
       if(!res.error && (!res.data || !res.data.length)){
-        setCache[k].db_id = null;
+        cache[k].db_id = null;
       } else {
         writeError = res.error;
         if(res.data && res.data[0]) writtenRow = res.data[0];
       }
     }
-    if(!setCache[k].db_id && !writeError) {
+    if(!cache[k].db_id && !writeError) {
       // scripts/workout-sets-dedupe-and-unique-constraint.sql calistirildiysa
       // (user_id,day_index,exercise_index,set_index) UNIQUE - upsert bu slotu
       // ATOMIK olarak ekler/gunceller (ayri bir "once var mi" sorgusuna/race'e
@@ -1891,7 +1899,7 @@ async function performSetSave(userId, dayIdx, exIdx, setIdx, k, attempt=1) {
       }
       writeError = res.error;
       writtenRow = res.data;
-      if(res.data) setCache[k].db_id = res.data.id;
+      if(res.data) cache[k].db_id = res.data.id;
     }
     if(writeError){
       if(!_skipExerciseNameColumn && /exercise_name/i.test(writeError.message||'') && /column/i.test(writeError.message||'')){
@@ -1958,6 +1966,15 @@ async function saveSet(userId, dayIdx, exIdx, setIdx, fields) {
   const k = userId+'_'+dayIdx+'_'+exIdx+'_'+setIdx;
   if(!setCache[k]) setCache[k] = {};
   Object.assign(setCache[k], fields);
+  const offset = curDayOffset, sets = setCache, day = effectiveDay(dayIdx);
+  const fixHistory = ()=>{ if(sets[k]?.done && userId===activeProfile()?.id && ('weight' in fields || 'reps' in fields)) syncSetHistory(userId, dayIdx, exIdx, setIdx, offset, sets, day); };
+  if(offset<0){
+    // Geçmiş gün: yalnız o tarihin kaydı değişir, bu haftanın seti değil.
+    const tk = offset+'|'+k;
+    clearTimeout(saveTimer[tk]);
+    saveTimer[tk] = setTimeout(fixHistory, 600);
+    return;
+  }
   clearTimeout(saveTimer[k]);
   pendingSetSaves[k] = {userId, dayIdx, exIdx, setIdx};
   saveTimer[k] = setTimeout(async () => {
@@ -1968,7 +1985,7 @@ async function saveSet(userId, dayIdx, exIdx, setIdx, fields) {
     // (alert() gibi degil) kucuk bir uyari gosteriyoruz.
     if(!ok) showErrorToast('⚠️ Ağırlık/tekrar kaydedilemedi: '+(lastSetSaveError||'bilinmeyen hata'));
     // Tiklenmiş setin kilosu sonradan düzeltilirse geçmişteki kayıt da düzelir.
-    else if(setCache[k]?.done && userId===activeProfile()?.id && ('weight' in fields || 'reps' in fields)) syncSetHistory(userId, dayIdx, exIdx, setIdx);
+    else fixHistory();
   }, 600);
 }
 
@@ -1991,6 +2008,7 @@ async function saveSetImmediate(userId, dayIdx, exIdx, setIdx, fields){
   const k = userId+'_'+dayIdx+'_'+exIdx+'_'+setIdx;
   if(!setCache[k]) setCache[k] = {};
   Object.assign(setCache[k], fields);
+  if(curDayOffset<0){ clearTimeout(saveTimer[curDayOffset+'|'+k]); return true; }
   clearTimeout(saveTimer[k]);
   delete pendingSetSaves[k];
   return queuedPerformSetSave(userId, dayIdx, exIdx, setIdx, k);
@@ -2212,6 +2230,7 @@ async function switchViewUser(userId) {
     // Baska kullaniciya gecmeden once bekleyen beslenme kaydini tamamla,
     // yoksa asagida cache silinince son yazilan degisiklikler kaybolabiliyordu
     await flushNutritionSave(prevId, curNutDate);
+    closePastWeek();
     // Clear setCache for previous user
     Object.keys(setCache).forEach(k => { if(k.startsWith(prevId)) delete setCache[k]; });
     // Clear nutCache for previous user
@@ -2225,7 +2244,7 @@ async function switchViewUser(userId) {
   // dayOverrideCache tarihe gore anahtarlanmis (kullaniciya gore degil) -
   // baska kullaniciya gecerken mutlaka tazelenmeli, yoksa bir onceki
   // kullanicinin override'i bu kullanicininmis gibi gorunebilirdi.
-  dayOverrideCache = {};
+  dayOverrideCache = {}; dayOverrideWeeks.clear();
   await loadDayOverrides(userId);
   await loadSavedSplits(userId);
   const _todayJS = new Date().getDay();
@@ -2684,7 +2703,7 @@ async function renderDashTodayCard(){
   // bugüne özel değiştirilmiş bir gün (ör. Rest -> Full) Ana Sayfa'da hâlâ
   // BASE programdaki (değişmemiş) haliyle gösterilirdi - bkz. effectiveDay
   // yorumundaki ayni sinif bug (toggleSet/confirmFinishDay/vb).
-  const day = effectiveDay(todayIdx) || {type:'rest'};
+  const day = thisWeekDay(todayIdx) || {type:'rest'};
   const uid = activeProfile()?.id;
 
   if(day.type==='full' && day.exercises && day.exercises.length){
@@ -2710,7 +2729,7 @@ async function renderDashTodayCard(){
       const allDone = g.exIdxs.every(ei=>{
         const ex = day.exercises[ei];
         let done=0;
-        for(let s=0;s<ex.sets;s++){ if(setCache[`${uid}_${todayIdx}_${ei}_${s}`]?.done) done++; }
+        for(let s=0;s<ex.sets;s++){ if((thisWeekSetCache||setCache)[`${uid}_${todayIdx}_${ei}_${s}`]?.done) done++; }
         return ex.sets>0 && done===ex.sets;
       });
       return `<div class="bq-chalk-row" data-erased="${allDone?1:0}">
@@ -4349,12 +4368,19 @@ async function selDay(i){curDay=i;curDayOffset=0;persistCurDay();editMode=false;
 // anlik "eski" veriyle geri donup yesil isaretlerin kaybolmasina neden
 // olan tekrarlanan sikayetlerin kaynagi buydu).
 async function renderDayContent(di, skipFetch) {
-  const prog = activeProgram();
+  if(curDayOffset>0){
+    const box = document.getElementById('dayContent');
+    if(box && activeProfile()) renderFutureDay(box, di);
+    return;
+  }
+  const offset = curDayOffset, past = offset<0;
+  if(past) openPastWeek(); else closePastWeek();
+  const prog = past ? programForDate(dateForDayIndex(di, offset)) : activeProgram();
   // Gun bazli override (day_overrides) varsa, programin kendisini DEGISTIRMEDEN
   // sadece bu TAKVIM GUNU icin gosterileni degistiriyor - duzenleme ("✏️
   // Düzenle") bu durumda prog[di]'yi YANLISLIKLA degistirmesin diye kapatiliyor,
   // tum degisiklikler "📝 Bu Günü Düzenle" (⋯ menusu) uzerinden yapiliyor.
-  const dayOverride = getDayOverride(di);
+  const dayOverride = getDayOverride(di, offset);
   const isOverride = !!dayOverride;
   const day = isOverride ? dayOverride.day_data : prog[di];
   const el = document.getElementById('dayContent');
@@ -4362,9 +4388,12 @@ async function renderDayContent(di, skipFetch) {
   if(!uid) return;
 
   // Load sets for this day
-  if(!skipFetch) await loadSetsForDay(uid, di, day.exercises);
+  let otherSets = [];
+  if(past) otherSets = await loadPastSetsForDay(uid, di, day);
+  else if(!skipFetch) await loadSetsForDay(uid, di, day.exercises);
+  if(curDayOffset!==offset) return; // yüklenirken başka haftaya geçildi
 
-  const overrideBadge = isOverride ? '<span style="font-size:9px;padding:3px 8px;border-radius:8px;background:rgba(56,182,255,.15);color:var(--acc3);border:1px solid rgba(56,182,255,.3);white-space:nowrap">📌 Bugüne özel</span>' : '';
+  const overrideBadge = isOverride ? '<span style="font-size:9px;padding:3px 8px;border-radius:8px;background:rgba(56,182,255,.15);color:var(--acc3);border:1px solid rgba(56,182,255,.3);white-space:nowrap">📌 '+(past?'Bu güne':'Bugüne')+' özel</span>' : '';
   const dayMenuBtn = canEdit() ? `<button class="btn btn-outline btn-sm" onclick="showDayMenu(${di},this)" title="Gün seçenekleri">⋯</button>` : '';
 
   if(day.type==='rest') {
@@ -4387,7 +4416,7 @@ async function renderDayContent(di, skipFetch) {
   if(day.type==='hiit'||day.type==='cardio') { renderHIITDay(el,day,di,isOverride); return; }
   if(day.type==='amrap') { renderAmrapDay(el,day,di,isOverride); return; }
 
-  const canEditHere = canEdit() && !isOverride;
+  const canEditHere = canEdit() && !isOverride && !past;
   const total = day.exercises.reduce((s,e)=>s+e.sets,0);
   let doneSets = 0;
   day.exercises.forEach((ex,ei)=>{for(let s=0;s<ex.sets;s++){if(setCache[`${uid}_${di}_${ei}_${s}`]?.done)doneSets++;}});
@@ -4402,7 +4431,7 @@ async function renderDayContent(di, skipFetch) {
     </div>
     <div class="day-head-right">
       <span style="font-size:11px;color:${pct===100?'var(--acc)':'var(--muted)'}">${pct}%</span>
-      <button class="btn btn-outline btn-sm" id="woTimerPill" onclick="toggleWorkoutTimer('${uid}',${di})" title="Antrenman süresi — manuel başlat/durdur, ilk set işaretlenince de otomatik başlar">⏱ Başlat</button>
+      ${past?'':`<button class="btn btn-outline btn-sm" id="woTimerPill" onclick="toggleWorkoutTimer('${uid}',${di})" title="Antrenman süresi — manuel başlat/durdur, ilk set işaretlenince de otomatik başlar">⏱ Başlat</button>`}
       <button class="btn btn-outline btn-sm" onclick="showDayMuscleMap(${di})" title="Kas Haritası" aria-label="Çalışan kasları göster" style="--body-base:var(--text-muted);--body-detail:var(--text-muted);--body-muscle:var(--text-muted);padding:4px 5px;line-height:0;gap:1px;display:inline-flex;align-items:center">${miniBodyIcon(dayMuscleSets)}</button>
       ${isDayDoneThisWeek(day.name, di)?
         '<button class="finish-day-btn" onclick="confirmUnfinishDay('+di+')" style="background:rgba(52,211,153,.15);border-color:rgba(52,211,153,.3);color:#34d399" title="Tamamlanmayı kaldır">✓ Tamamlandı</button>':
@@ -4411,6 +4440,8 @@ async function renderDayContent(di, skipFetch) {
       ${dayMenuBtn}
     </div>
   </div>`;
+
+  if(past) html += `<div class="future-note"><span>${escapeHtml(dateForDayIndex(di, offset).toLocaleDateString('tr-TR',{day:'numeric',month:'long',weekday:'long'}))}. İşaretlediğin setler bu tarihe yazılır.</span><button class="btn btn-outline btn-sm" onclick="goToThisWeek()">Bu haftaya dön</button></div>`;
 
   if(editMode&&canEditHere) {
     html += `<div class="edit-banner"><p>✏️ <strong>Düzenleme Modu</strong> — egzersiz ekle, sil, düzenle.</p>
@@ -4455,9 +4486,14 @@ async function renderDayContent(di, skipFetch) {
       : editMode ? '<div class="empty-state">Bu günde hareket yok.</div>' : emptyStateHtml('Bu günde hareket yok.', 'Hareket ekle', 'toggleEdit()');
   } else {
     const prevSetsMap = await loadPreviousSetsMap(uid, day.exercises.map(e=>e.name));
-    day.exercises.forEach((ex,ei) => exList.appendChild(buildExCard(ex,di,ei,prevSetsMap[ex.name],isOverride)));
+    day.exercises.forEach((ex,ei) => exList.appendChild(buildExCard(ex,di,ei,prevSetsMap[ex.name],isOverride||past)));
   }
-  setupWorkoutTimerDisplay(uid, di);
+  // O gün yapılmış ama şimdiki planda olmayan hareketler de görünsün.
+  if(otherSets.length){
+    const by = {}; otherSets.forEach(h=>{ (by[h.exercise_name] = by[h.exercise_name]||[]).push(`${parseFloat(h.weight)?h.weight+' kg':'kilosuz'}${h.reps?' × '+h.reps:''}`); });
+    exList.insertAdjacentHTML('beforeend', `<div class="future-note" style="display:block"><b>O gün ayrıca yaptıkların</b>${Object.entries(by).map(([n,l])=>`<div style="margin-top:6px">${escapeHtml(n)}: ${escapeHtml(l.join(', '))}</div>`).join('')}</div>`);
+  }
+  if(!past) setupWorkoutTimerDisplay(uid, di); else { clearInterval(workoutTimerInterval); workoutTimerInterval = null; }
 }
 
 function canEdit() { return isAdmin() || currentProfile?.id === activeProfile()?.id; }
@@ -4472,17 +4508,32 @@ function canEdit() { return isAdmin() || currentProfile?.id === activeProfile()?
 // Normal "✏️ Düzenle" modu prog[di]'yi (her hafta TEKRARLANAN slotu)
 // degistirir. Bu ozellik ise SADECE belirli bir TAKVIM GUNUNU (ör. "bu
 // Salı farklı") programın kendisine hiç dokunmadan override eder.
+let dayOverrideWeeks = new Set(); // özel günleri yüklenmiş diğer haftalar (kullanıcı+Pazartesi)
 let dayOverrideCache = {}; // dateStr (YYYY-MM-DD) -> day_overrides satırı
-async function loadDayOverrides(userId){
+async function loadDayOverrides(userId, offset=0){
   if(!userId) return;
-  const dates = Array.from({length:7},(_,i)=>localDateStr(dateForDayIndex(i)));
+  const dates = Array.from({length:7},(_,i)=>localDateStr(dateForDayIndex(i, offset)));
   const {data, error} = await sb.from('day_overrides').select('*').eq('user_id', userId).in('date', dates);
   if(error){ console.warn('loadDayOverrides error (scripts/day-overrides-table.sql çalıştırılmamış olabilir):', error); return; }
   dates.forEach(d=>{ delete dayOverrideCache[d]; });
   (data||[]).forEach(row=>{ dayOverrideCache[row.date] = cleanJson(row); });
 }
-function getDayOverride(di){
-  return dayOverrideCache[localDateStr(dateForDayIndex(di))] || null;
+function getDayOverride(di, offset=0){
+  return dayOverrideCache[localDateStr(dateForDayIndex(di, offset))] || null;
+}
+function goToThisWeek(){ weekOffset = 0; curDayOffset = 0; renderWeekGrid(); renderDayContent(curDay); }
+function renderFutureDay(el, di){
+  const day = effectiveDay(di) || {type:'rest'}, dateTxt = dateForDayIndex(di, curDayOffset).toLocaleDateString('tr-TR',{day:'numeric',month:'long',weekday:'long'});
+  const badge = getDayOverride(di, curDayOffset) ? '<span style="font-size:9px;padding:3px 8px;border-radius:8px;background:rgba(56,182,255,.15);color:var(--acc3);border:1px solid rgba(56,182,255,.3);white-space:nowrap">📌 Bu güne özel</span>' : '';
+  const row = (i, ad, sag, tikla)=>`<div class="ex-card"><div class="ex-header" ${tikla}><div class="ex-header-top"><div class="ex-num-badge">${i+1}</div><div class="ex-info"><div class="ex-name-display">${escapeHtml(ad)}</div></div><div class="meta-pill">${escapeHtml(sag)}</div></div></div></div>`;
+  const h = day.hiit||{work:40,rest:20,rounds:8}, a = day.amrap||{timeCapSec:1200,exercises:[]};
+  const body = day.type==='rest' ? '<div class="rest-card"><div class="emoji">😴</div><h3>Dinlenme Günü</h3></div>'
+    : day.type==='hiit'||day.type==='cardio' ? row(0, `${h.work} sn çalışma, ${h.rest||0} sn dinlenme`, `${h.rounds} round`, '')
+    : day.type==='amrap' ? `<div style="font-size:12px;color:var(--text-sub);padding:0 0 8px">${Math.round((a.timeCapSec||1200)/60)} dakikada yapabildiğin kadar tur</div>` + (a.exercises||[]).map((e,i)=>row(i, e.name, `${e.reps} tekrar`, '')).join('')
+    : (day.exercises||[]).map((e,i)=>row(i, e.name, `${e.sets} × ${e.reps}`, `onclick="showExerciseDetailModal(${di},${i})"`)).join('') || '<div class="empty-state">Bu günde hareket yok.</div>';
+  el.innerHTML = `<div class="day-head-row"><div class="day-head-left"><div class="day-head-title">${escapeHtml(day.name||'Dinlenme')}</div>${badge}</div>
+    <div class="day-head-right">${canEdit()?`<button class="btn btn-outline btn-sm" onclick="showDayMenu(${di},this)" title="Gün seçenekleri">⋯</button>`:''}</div></div>
+  <div class="future-note"><span>${escapeHtml(dateTxt)} planı. Setleri o hafta gelince işaretlersin.</span><button class="btn btn-outline btn-sm" onclick="goToThisWeek()">Bu haftaya dön</button></div>${body}`;
 }
 // renderDayContent EKRANDA gosterilecek gunu hep override-aware secerken
 // (isOverride ? dayOverride.day_data : prog[di]) toggleSet/autoFinishIfAllSetsDone/
@@ -4496,8 +4547,49 @@ function getDayOverride(di){
 // tamamlama (autoFinishIfAllSetsDone) yanlis egzersiz listesine gore karar
 // veriyordu. Hepsi artik bu merkezi, override-aware yardimciyi kullanir.
 function effectiveDay(di){
+  if(!curDayOffset) return thisWeekDay(di);
+  // Başka bir hafta açık: o tarihin özel günü, yoksa o haftanın programı.
+  const ov = getDayOverride(di, curDayOffset);
+  return ov ? ov.day_data : programForDate(dateForDayIndex(di, curDayOffset))[di];
+}
+// Ana Sayfa, koç kartı ve istatistikler hangi hafta açık olursa olsun bu haftayı okur.
+function thisWeekDay(di){
   const ov = getDayOverride(di);
   return ov ? ov.day_data : activeProgram()[di];
+}
+// workout_sets haftanın günü başına tek satır tutar ve bu haftaya aittir. Geçmiş
+// bir gün açılınca setler o tarihin set_history kaydından okunur ve oraya yazılır.
+function openPastWeek(){ if(!thisWeekSetCache){ thisWeekSetCache = setCache; setCache = {}; } }
+function closePastWeek(){ if(thisWeekSetCache){ setCache = thisWeekSetCache; thisWeekSetCache = null; } }
+// Geçmiş kayıtları günün set kutularına yerleştirir. Önce kimlik, sonra (eski,
+// rastgele kimlikli kayıtlar için) hareket adı ve sıra. Yerleşmeyenler ayrıca döner.
+function matchHistoryToDay(uid, day, workoutDate, rows){
+  const left = [...rows].sort((a,b)=>a.logged_at<b.logged_at?-1:a.logged_at>b.logged_at?1:(a.set_index||0)-(b.set_index||0)), sets = {}, slots = [];
+  (day.exercises||[]).forEach((ex,ei)=>{ for(let si=0;si<ex.sets;si++) slots.push({ei, si, name:normalizeExName(ex.name), id:buildSetHistoryRow(uid, day, workoutDate, ei, si, {}, workoutDate).id}); });
+  const place = (slot, i)=>{ if(i<0) return; const [h] = left.splice(i,1); sets[slot.ei+'_'+slot.si] = {weight:parseFloat(h.weight)||null, reps:h.reps||null, done:true, done_at:h.logged_at, hist_id:h.id}; };
+  slots.forEach(sl=>place(sl, left.findIndex(h=>h.id===sl.id)));
+  slots.forEach(sl=>{ if(!sets[sl.ei+'_'+sl.si]) place(sl, left.findIndex(h=>normalizeExName(h.exercise_name)===sl.name)); });
+  return {sets, left};
+}
+async function loadPastSetsForDay(uid, di, day){
+  const offset = curDayOffset, date = dateForDayIndex(di, offset);
+  const start = new Date(date); start.setHours(0,0,0,0);
+  const end = new Date(start); end.setDate(start.getDate()+1);
+  await _setHistoryQueue.catch(()=>{}); // az önce işaretlenen set de okunsun
+  let data = null, error = null;
+  try{ ({data, error} = await sb.from('set_history').select('*').eq('user_id', uid).gte('logged_at', start.toISOString()).lt('logged_at', end.toISOString())); }catch(e){ error = e; }
+  if(curDayOffset!==offset) return [];
+  if(error) showErrorToast('O günün setleri yüklenemedi. Bağlantını kontrol et.');
+  // Çevrimdışı yazılıp henüz gönderilmeyenler sunucudakinin önüne geçer.
+  const rows = new Map((data||[]).map(h=>[h.id, h]));
+  readOutbox().forEach(o=>{
+    if(o.kind==='historyDelete') rows.delete(o.rowId);
+    if(o.kind==='history' && o.row.user_id===uid && localDateStr(new Date(o.row.logged_at))===localDateStr(date)) rows.set(o.row.id, o.row);
+  });
+  const {sets, left} = matchHistoryToDay(uid, day, date, [...rows.values()]);
+  Object.keys(setCache).forEach(k=>{ if(k.startsWith(`${uid}_${di}_`)) delete setCache[k]; });
+  Object.entries(sets).forEach(([k,v])=>{ setCache[`${uid}_${di}_${k}`] = v; });
+  return left;
 }
 async function saveDayOverride(dateStr, dayData){
   const uid = activeProfile()?.id;
@@ -4521,9 +4613,9 @@ async function deleteDayOverride(dateStr){
 // içine taşındı (gün başlığı satırının sığması için).
 function showDayMenu(di, btnEl){
   closeDayMenu();
-  const override = getDayOverride(di);
+  const otherWeek = curDayOffset!==0, override = getDayOverride(di, curDayOffset);
   const isOverride = !!override;
-  const canEditHere = canEdit() && !isOverride;
+  const canEditHere = canEdit() && !isOverride && !otherWeek;
   const sheet=document.createElement('div');
   sheet.id='dayMenuSheet';
   sheet.style.cssText='position:fixed;inset:0;z-index:9100;background:rgba(0,0,0,.3)';
@@ -4537,7 +4629,7 @@ function showDayMenu(di, btnEl){
   items.push(`<div onclick="openDayOverrideModal(${di})" style="padding:12px 16px;font-size:13px;cursor:pointer">📝 Bu Günü Düzenle</div>`);
   items.push(`<div onclick="deleteDayWorkoutConfirm(${di})" style="padding:12px 16px;font-size:13px;cursor:pointer;color:#ff5c38">🗑 Bu Günün Antrenmanını Sil</div>`);
   if(override) items.push(`<div onclick="restoreDayToProgram(${di})" style="padding:12px 16px;font-size:13px;cursor:pointer;color:var(--acc)">🔄 Programdaki Haline Döndür</div>`);
-  items.push(`<div onclick="repairMissingMuscleTags()" style="padding:12px 16px;font-size:13px;cursor:pointer" title="Geçmişte 'Bu Günü Düzenle/Taşı' ile kaybolan kas grubu etiketlerini onarır">🔧 Kas Gruplarını Onar</div>`);
+  if(!otherWeek) items.push(`<div onclick="repairMissingMuscleTags()" style="padding:12px 16px;font-size:13px;cursor:pointer" title="Geçmişte 'Bu Günü Düzenle/Taşı' ile kaybolan kas grubu etiketlerini onarır">🔧 Kas Gruplarını Onar</div>`);
   const itemsHtml = items.map((it,i)=> i<items.length-1 ? it.replace('style="', 'style="border-bottom:1px solid rgba(255,255,255,.06);') : it).join('');
   sheet.innerHTML = `<div style="position:absolute;top:${top}px;left:${Math.max(8,left)}px;background:var(--surface2);border:1px solid var(--border-strong);border-radius:12px;overflow:hidden;min-width:220px;box-shadow:0 8px 32px rgba(0,0,0,.6)">
     ${itemsHtml}
@@ -4548,17 +4640,17 @@ function closeDayMenu(){ document.getElementById('dayMenuSheet')?.remove(); }
 async function deleteDayWorkoutConfirm(di){
   closeDayMenu();
   if(!confirm('Bu günün antrenmanı silinecek, emin misin?')) return;
-  const dateStr = localDateStr(dateForDayIndex(di));
+  const dateStr = localDateStr(dateForDayIndex(di, curDayOffset));
   const prog = activeProgram();
-  const restData = {type:'rest', name:'Dinlenme', day:prog[di].day, warmup:null, exercises:[]};
+  const restData = {type:'rest', name:'Dinlenme', day:prog[di]?.day||CUSTOM_SPLIT_WEEK_DAYS[di], warmup:null, exercises:[]};
   const ok = await saveDayOverride(dateStr, restData);
-  if(ok) renderDayContent(di);
+  if(ok){ renderDayContent(di); renderWeekGrid(); }
 }
 async function restoreDayToProgram(di){
   closeDayMenu();
-  const dateStr = localDateStr(dateForDayIndex(di));
+  const dateStr = localDateStr(dateForDayIndex(di, curDayOffset));
   const ok = await deleteDayOverride(dateStr);
-  if(ok) renderDayContent(di);
+  if(ok){ renderDayContent(di); renderWeekGrid(); }
 }
 
 // Geçmişte "📝 Bu Günü Düzenle"/"🔀 Bu Günü Taşı" ile düzenlenen/taşınan
@@ -4607,12 +4699,13 @@ async function repairMissingMuscleTags(){
 let _dayOverrideEdit = null;
 function openDayOverrideModal(di){
   closeDayMenu();
-  const dateStr = localDateStr(dateForDayIndex(di));
-  const existing = getDayOverride(di);
-  const prog = activeProgram();
+  const off = curDayOffset;
+  const dateStr = localDateStr(dateForDayIndex(di, off));
+  const existing = getDayOverride(di, off);
+  const prog = off ? programForDate(dateForDayIndex(di, off)) : activeProgram();
   const base = existing ? existing.day_data : prog[di];
   _dayOverrideEdit = {
-    di, dateStr, moveToDi: di,
+    di, dateStr, off, moveToDi: di,
     type: base.type==='cardio' ? 'hiit' : (base.type||'full'),
     name: base.name||'',
     dayLabel: prog[di].day,
@@ -4716,7 +4809,7 @@ function renderDayOverrideModal(){
     <input value="${escapeHtml(st.name)}" placeholder="ör. Cindy, GB, Dinlenme" onchange="setDayOverrideName(this.value)" style="width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-size:13px;margin-top:4px">
     <label style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-top:14px;display:block">🔀 Bu Günü Taşı</label>
     <select onchange="setDayOverrideMoveTarget(parseInt(this.value))" style="width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-size:13px;margin-top:4px">
-      ${CUSTOM_SPLIT_WEEK_DAYS.map((d,i)=>`<option value="${i}" ${i===st.moveToDi?'selected':''}>${d}${i===st.di?' (bugün burada)':''} · ${localDateStr(dateForDayIndex(i)).split('-').reverse().slice(0,2).join('.')}</option>`).join('')}
+      ${CUSTOM_SPLIT_WEEK_DAYS.map((d,i)=>`<option value="${i}" ${i===st.moveToDi?'selected':''}>${d}${i===st.di?' (bugün burada)':''} · ${localDateStr(dateForDayIndex(i, st.off||0)).split('-').reverse().slice(0,2).join('.')}</option>`).join('')}
     </select>
     <p style="font-size:10px;color:var(--muted);margin-top:4px;line-height:1.5">Farklı bir gün seçip Kaydet'e basarsan bu günün içeriği seçtiğin güne taşınır, aradaki günler (dinlenme günleri dahil) otomatik kayar.</p>
     ${bodyHtml}
@@ -4746,20 +4839,21 @@ function _spliceMovePermutation(srcDi, destDi){
   else { for(let k=destDi;k<=srcDi-1;k++) perm.push({from:k, to:k+1}); }
   return perm;
 }
-async function moveDayDataTo(srcDi, destDi, movedDayData){
+async function moveDayDataTo(srcDi, destDi, movedDayData, off=0){
   if(destDi===srcDi || destDi<0 || destDi>6) return true;
   const uid = activeProfile()?.id;
   if(!uid || !(await readyForStructuralEdit())) return false;
-  const prog = activeProgram();
-  const week = Array.from({length:7}, (_,i) => i===srcDi ? dc(movedDayData) : dc((getDayOverride(i)||{}).day_data || prog[i]));
+  const prog = off ? programForDate(dateForDayIndex(0, off)) : activeProgram();
+  const week = Array.from({length:7}, (_,i) => i===srcDi ? dc(movedDayData) : dc((getDayOverride(i, off)||{}).day_data || prog[i]));
   const [item] = week.splice(srcDi,1);
   week.splice(destDi,0,item);
   const lo = Math.min(srcDi,destDi), hi = Math.max(srcDi,destDi);
   for(let i=lo;i<=hi;i++){
     week[i].day = CUSTOM_SPLIT_WEEK_DAYS[i];
-    const ok = await saveDayOverride(localDateStr(dateForDayIndex(i)), week[i]);
+    const ok = await saveDayOverride(localDateStr(dateForDayIndex(i, off)), week[i]);
     if(!ok) return false;
   }
+  if(off) return true; // işaretli setler bu haftaya ait, yerinde kalır
   // workout_sets/setCache (bkz. changeDay'deki AYNI açıklama) içeriğin
   // kendisiyle BİRLİKTE taşınır - yoksa taşınan günün işaretli/tamamlanmış
   // setleri yeni konumunda "hiç yapılmamış" görünür.
@@ -4785,7 +4879,7 @@ async function saveDayOverrideFromModal(){
   }
   const di = st.di;
   const moving = st.moveToDi!==undefined && st.moveToDi!==di;
-  const ok = moving ? await moveDayDataTo(di, st.moveToDi, dayData) : await saveDayOverride(st.dateStr, dayData);
+  const ok = moving ? await moveDayDataTo(di, st.moveToDi, dayData, st.off||0) : await saveDayOverride(st.dateStr, dayData);
   if(!ok) return;
   closeDayOverrideModal();
   if(moving){ await renderAll(); }
@@ -4966,7 +5060,7 @@ function buildExCard(ex, di, ei, prevSets, isOverride) {
     <div class="edit-field"><label>Dinlenme (sn)</label><input class="edit-input" type="number" value="${ex.restSec}" onchange="editExerciseFieldWithSync(${di},${ei},'restSec',this.value)"></div>
     <div class="edit-field" style="display:flex;align-items:flex-end"><button class="btn btn-danger btn-sm" onclick="delEx(${di},${ei})">🗑 Egzersizi Sil</button></div>
   </div></div>`:'';
-  const canSwap = canEdit();
+  const canSwap = canEdit() && !curDayOffset;
   const gifHtml = `<div class="ex-anim-box">${exerciseMediaHtml(ex.name)}
     <div class="ex-help">
       <button class="btn btn-outline btn-sm" onclick="showExerciseDetailModal(${di},${ei})">Nasıl yapılır?</button>
@@ -5002,9 +5096,9 @@ function buildExCard(ex, di, ei, prevSets, isOverride) {
       ${ex.sets>1?`<button class="btn btn-outline btn-sm" style="flex:1;color:var(--acc2)" onclick="removeSetFromEx('${uid}',${di},${ei})">− Son Seti Sil</button>`:''}
     </div>`:''}
     ${editArea}
-    <div class="ex-notes"><label>Egzersiz Notu</label>
+    ${curDayOffset?'':`<div class="ex-notes"><label>Egzersiz Notu</label>
       <textarea rows="1" placeholder="Genel not..." oninput="qSave('${uid}',${di},${ei},-1,'note',this.value)">${escapeHtml(setCache[`${uid}_${di}_${ei}_0`]?.note||'')}</textarea>
-    </div>
+    </div>`}
     ${ex.tip?'<div class="ex-tip"><span>💡</span><span>'+escapeHtml(ex.tip)+'</span></div>':''}
   </div>`;
   return card;
@@ -5029,7 +5123,7 @@ async function copyTextToClipboard(text){
 }
 
 async function copyExerciseInfo(di, ei, btnEl){
-  const ex = activeProgram()[di]?.exercises?.[ei];
+  const ex = effectiveDay(di)?.exercises?.[ei];
   if(!ex) return;
   const ok = await copyTextToClipboard(ex.name);
   if(btnEl){
@@ -5136,12 +5230,21 @@ async function writeSetHistoryRow(row){
 }
 let _setHistoryQueue = Promise.resolve();
 // Aynı sete art arda gelen yazma/silmeler sırayla çalışır; bağlantı yoksa kuyruğa girer.
-function syncSetHistory(uid, di, ei, si){
-  const row = buildSetHistoryRow(uid, effectiveDay(di), dateForDayIndex(di, curDayOffset), ei, si, setCache[`${uid}_${di}_${ei}_${si}`]||{}, new Date());
+function syncSetHistory(uid, di, ei, si, offset=curDayOffset, sets=setCache, day=effectiveDay(di)){
+  const set = sets[`${uid}_${di}_${ei}_${si}`]||{};
+  const row = buildSetHistoryRow(uid, day, dateForDayIndex(di, offset), ei, si, set, new Date());
   if(!row) return Promise.resolve();
-  const done = !!setCache[`${uid}_${di}_${ei}_${si}`]?.done;
+  const done = !!set.done;
+  // Eski kayıtların kimliği rastgeleydi; yenisi yazılınca ikinci kopya kalmasın.
+  const oldId = set.hist_id && set.hist_id!==row.id ? set.hist_id : null;
+  set.hist_id = done ? row.id : null;
   _setHistoryQueue = _setHistoryQueue.then(async ()=>{
     let error;
+    if(oldId){
+      try{ ({error} = await sb.from('set_history').delete().eq('id', oldId)); }catch(e){ error = e; }
+      if(error && isNetworkError(error)) enqueueOutbox({id:'hist:'+oldId, kind:'historyDelete', rowId:oldId});
+      error = null;
+    }
     try{ ({error} = done ? await writeSetHistoryRow(row) : await sb.from('set_history').delete().eq('id', row.id)); }
     catch(e){ error = e; }
     const id = 'hist:'+row.id;
@@ -5433,10 +5536,10 @@ async function toggleSet(uid,di,ei,si,rs){
   fields.done=newDone;
   if(newDone){
     fields.done_at=new Date().toISOString();
-    if(rs>0)startRest(rs);
+    if(rs>0&&curDayOffset===0)startRest(rs);
     // Manuel baslatilmamissa, gunun ilk set isaretlemesinde antrenman
     // zamanlayicisini otomatik baslat.
-    if(!loadWorkoutTimer(uid,di)) startWorkoutTimer(uid,di);
+    if(curDayOffset===0 && !loadWorkoutTimer(uid,di)) startWorkoutTimer(uid,di);
   }
   // Once setCache'i guncelleyip arayuzu ANINDA guncelliyoruz (kullanici
   // beklemesin), sonra done/done_at'i Supabase'e debounce'suz yaziyoruz -
@@ -5444,7 +5547,7 @@ async function toggleSet(uid,di,ei,si,rs){
   // dolmadan sayfa kapanirsa hic kaydedilmemis olmasi riskine karsi.
   Object.assign(setCache[k], fields);
   const row=document.getElementById('sr_'+k),btn=document.getElementById('cb_'+k);
-  if(newDone){row?.classList.add('sdone');if(btn){btn.classList.add('chk');btn.textContent='✓';}openRIRPopup(k);}
+  if(newDone){row?.classList.add('sdone');if(btn){btn.classList.add('chk');btn.textContent='✓';}if(curDayOffset===0)openRIRPopup(k);}
   else{row?.classList.remove('sdone');if(btn){btn.classList.remove('chk');btn.textContent='☐';}closeRIRPopup(k);}
   const ex=effectiveDay(di).exercises[ei];let done=0;
   for(let s=0;s<ex.sets;s++){if(setCache[`${uid}_${di}_${ei}_${s}`]?.done)done++;}
@@ -5555,6 +5658,7 @@ async function removeSetFromEx(uid, di, ei){
 // döndürdüyse - programs/altPrograms - ona göre 0 ya da 7).
 // Hata olursa geçici slotlar geri alınır ve false döner; çağıran programı değiştirmemeli.
 async function migrateWorkoutSetsForDayPermutation(userId, permutation, storageOffset){
+  const cache = thisWeekSetCache||setCache;
   const moves = (permutation||[]).filter(m=>m.from!==m.to);
   if(!moves.length || !userId) return true;
   const offset = storageOffset||0;
@@ -5586,17 +5690,17 @@ async function migrateWorkoutSetsForDayPermutation(userId, permutation, storageO
   // TÜMÜNÜ yaz (okurken aynı anda silersek bir sonraki 'from' zaten
   // taşınmış 'to' anahtarını bulamaz).
   const moved = [];
-  Object.keys(setCache).forEach(k=>{
+  Object.keys(cache).forEach(k=>{
     const parts = k.split('_');
     if(parts.length<4) return;
     const si=parts.pop(), ei=parts.pop(), diStr=parts.pop(), uidPart=parts.join('_');
     if(uidPart!==userId) return;
     const di = parseInt(diStr);
     const hit = moves.find(m=>m.from===di);
-    if(hit) moved.push({oldKey:k, newKey:`${userId}_${hit.to}_${ei}_${si}`, value:setCache[k]});
+    if(hit) moved.push({oldKey:k, newKey:`${userId}_${hit.to}_${ei}_${si}`, value:cache[k]});
   });
-  moved.forEach(({oldKey})=>{ delete setCache[oldKey]; });
-  moved.forEach(({newKey,value})=>{ setCache[newKey] = value; });
+  moved.forEach(({oldKey})=>{ delete cache[oldKey]; });
+  moved.forEach(({newKey,value})=>{ cache[newKey] = value; });
   return true;
 }
 
@@ -5697,6 +5801,8 @@ async function clearDayConfirm(di){
 function changeWeek(dir){
   weekOffset += dir;
   renderWeekGrid();
+  // Üstteki hafta değişince alttaki gün de o haftanınki olur.
+  if(curDayOffset!==weekOffset){ curDayOffset = weekOffset; renderDayContent(curDay); }
 }
 
 // Gecmis/gelecek bir haftaya (weekOffset!==0) gecilince o haftanin
@@ -5716,14 +5822,19 @@ async function ensureWeekSessionsLoaded(offsetVal){
   weekEnd.setDate(weekStart.getDate() + 7);
   const key = localDateStr(weekStart);
   if(weekSessionCacheExtra[key]) return;
+  const firstLoad = !dayOverrideWeeks.has(uid+key);
   const {data, error} = await sb.from('session_logs').select('id,day_name,logged_at')
     .eq('user_id', uid).gte('logged_at', weekStart.toISOString()).lt('logged_at', weekEnd.toISOString());
   if(error) return;
   // Sorgu surerken profil degismis olabilir - artik gecersiz/baska bir
   // kullaniciya ait veriyi ortak onbellege yazmamak icin.
   if(activeProfile()?.id !== uid) return;
+  if(offsetVal) await loadDayOverrides(uid, offsetVal);
+  if(activeProfile()?.id !== uid) return;
   weekSessionCacheExtra[key] = data || [];
+  dayOverrideWeeks.add(uid+key);
   renderWeekGrid();
+  if(firstLoad && curDayOffset===offsetVal) renderDayContent(curDay);
 }
 
 function toggleEdit(){
@@ -6213,7 +6324,8 @@ async function finishDay(di,sets,vol,skippedSets){
   // Zamanlayici calisiyorsa (otomatik ya da manuel baslatilmis) o ana kadar
   // gecen sureyi al, manuel durdurulmussa donmus degeri kullan, hic
   // baslatilmadiysa null - ya da bu cagri zamanlayiciyi her durumda temizler.
-  const durationSec = finalizeWorkoutTimer(uid, di);
+  // Geçmiş günün kendi süresi yok; çalışan sayaç bu haftanın antrenmanına ait.
+  const durationSec = curDayOffset<0 ? null : finalizeWorkoutTimer(uid, di);
   // logged_at'i bu gunun (di) GERCEK TAKVIM TARIHINE sabitliyoruz - eskiden
   // bos birakilinca Supabase'in varsayilani (insert anindaki "simdi") kullaniliyordu,
   // bu da butona basilan an baska bir gunun icerigini goruntuluyorsan (ör. curDay
@@ -6324,7 +6436,7 @@ function tickH(h){
 // antrenman gunleriyle AYNI tamamlanma/hafta-grid/istatistik altyapisini
 // kullanir - isDayDoneThisWeek/confirmUnfinishDay/undoFinish zaten gun adi +
 // tarih eslesmesiyle calistigi icin oldugu gibi yeniden kullanilabiliyor.
-function amrapStateKey(uid, di){ return `amrapstate_${uid}_${di}`; }
+function amrapStateKey(uid, di){ return `amrapstate_${uid}_${di}${curDayOffset<0?'_'+localDateStr(dateForDayIndex(di, curDayOffset)):''}`; }
 function loadAmrapState(uid, di){
   try{ const raw = localStorage.getItem(amrapStateKey(uid, di)); return raw ? JSON.parse(raw) : null; }
   catch(e){ return null; }
@@ -6886,7 +6998,7 @@ async function renderFavoritePr(uid){
 // "Kişisel Rekorlar" (renderStats) hesaplaması - saf/test edilebilir bir
 // fonksiyon olarak ayrıldı. set_history'den DEĞİL, doğrudan o SLOTUN
 // (workout_sets satırı + setCache) güncel ağırlığından hesaplanır.
-// activeProgram()[di] yerine effectiveDay(di) kullanılır - yoksa bugüne özel
+// activeProgram()[di] yerine thisWeekDay(di) kullanılır - yoksa bugüne özel
 // (override) bir günde o günün slotlarına yazılan ağırlık/tarih, o slotu
 // BASE programda işgal eden FARKLI bir egzersizin adı altında gösterilirdi
 // (ör. override'da "Hip Thrust"a girilen ağırlık, aynı slotu BASE'de tutan
@@ -6897,12 +7009,12 @@ async function renderFavoritePr(uid){
 function computePersonalRecords(uid){
   const prs={};
   for(let di=0; di<7; di++){
-    const day = effectiveDay(di);
+    const day = thisWeekDay(di);
     if(!day || !day.exercises) continue;
     day.exercises.forEach((ex,ei)=>{
       for(let s=0;s<ex.sets;s++){
         const k = `${uid}_${di}_${ei}_${s}`;
-        const d=setCache[k]||{};
+        const d=(thisWeekSetCache||setCache)[k]||{};
         if(d.weight&&parseFloat(d.weight)>0&&(!prs[ex.name]||parseFloat(d.weight)>parseFloat(prs[ex.name].w))){
           prs[ex.name]={w:d.weight, d:d.done_at?new Date(d.done_at).toLocaleDateString('tr-TR'):'—', k};
         }
@@ -6918,7 +7030,7 @@ async function clearPersonalRecordEntry(k, name){
   if(!confirm(`"${name}" için bu rekor kaydı silinsin mi?\n\nBu setin ağırlığı/tamamlanma durumu sıfırlanır (geri alınamaz).`)) return;
   const uid = activeProfile()?.id;
   if(!uid) return;
-  const dbId = setCache[k]?.db_id;
+  const dbId = (thisWeekSetCache||setCache)[k]?.db_id;
   if(dbId){
     await sb.from('workout_sets').delete().eq('id', dbId);
   } else {
@@ -6926,7 +7038,7 @@ async function clearPersonalRecordEntry(k, name){
     const si = parts.pop(), ei = parts.pop(), di = parts.pop();
     await sb.from('workout_sets').delete().eq('user_id', uid).eq('day_index', storageDayIndex(uid, parseInt(di))).eq('exercise_index', parseInt(ei)).eq('set_index', parseInt(si));
   }
-  delete setCache[k];
+  delete (thisWeekSetCache||setCache)[k];
   await renderStats();
 }
 
@@ -6967,7 +7079,7 @@ async function renderStats(){
   const rirStats={};
   activeProgram().forEach((day,di)=>day.exercises.forEach((ex,ei)=>{
     for(let s=0;s<ex.sets;s++){
-      const d=setCache[`${p?.id}_${di}_${ei}_${s}`]||{};
+      const d=(thisWeekSetCache||setCache)[`${p?.id}_${di}_${ei}_${s}`]||{};
       if(d.rir!==undefined&&d.rir!==null){
         if(!rirStats[ex.name])rirStats[ex.name]={sum:0,count:0};
         rirStats[ex.name].sum+=parseFloat(d.rir);
@@ -7016,7 +7128,7 @@ async function resetWorkoutStats(){
     await sb.from('set_history').delete().eq('user_id', uid);
     await sb.from('session_logs').delete().eq('user_id', uid);
   }catch(e){ console.error('resetWorkoutStats error:', e); alert('Sıfırlama sırasında bir hata oluştu, tekrar dene.'); return; }
-  Object.keys(setCache).forEach(k=>{ if(k.startsWith(uid+'_')) delete setCache[k]; });
+  [setCache, thisWeekSetCache||{}].forEach(c=>Object.keys(c).forEach(k=>{ if(k.startsWith(uid+'_')) delete c[k]; }));
   sessionCache = [];
   await renderStats();
   renderWeekGrid();
@@ -7408,7 +7520,7 @@ function dismissedMissedDays(){
   const monday = localDateStr(dateForDayIndex(0));
   try{ const v = JSON.parse(localStorage.getItem(missedKey())||'null'); return v?.week===monday ? v.days : []; }catch(e){ return []; }
 }
-function thisWeekPlan(){ return Array.from({length:7}, (_,i)=>effectiveDay(i) || {type:'rest', exercises:[]}); }
+function thisWeekPlan(){ return Array.from({length:7}, (_,i)=>thisWeekDay(i) || {type:'rest', exercises:[]}); }
 function thisWeekSessions(){
   const di = Object.fromEntries(Array.from({length:7},(_,i)=>[localDateStr(dateForDayIndex(i)), i]));
   return sessionCache.map(x=>({di:di[localDateStr(new Date(x.logged_at))], name:x.day_name})).filter(x=>x.di!==undefined);
@@ -7462,14 +7574,14 @@ async function saveDashWeight(){
   renderDashboard();
 }
 async function dashboardCoachContext(p){
-  const today = (new Date().getDay()+6)%7, day = effectiveDay(today) || {type:'rest'}, uid = p.id;
+  const today = (new Date().getDay()+6)%7, day = thisWeekDay(today) || {type:'rest'}, uid = p.id;
   const [nd, wRes] = await Promise.all([
     loadNutrition(uid, todayStr()),
     sb.from('weight_logs').select('date').eq('user_id',uid).order('date',{ascending:false}).limit(1),
   ]);
   const last = wRes.data?.[0]?.date;
   let setsDone = 0;
-  (day.exercises||[]).forEach((ex,ei)=>{ for(let k=0;k<ex.sets;k++) if(setCache[`${uid}_${today}_${ei}_${k}`]?.done) setsDone++; });
+  (day.exercises||[]).forEach((ex,ei)=>{ for(let k=0;k<ex.sets;k++) if((thisWeekSetCache||setCache)[`${uid}_${today}_${ei}_${k}`]?.done) setsDone++; });
   const week = thisWeekPlan(), nextDi = week.findIndex((d,i)=>i>today && d.type!=='rest');
   return {
     hasProfile: !isOnboardingNeeded(p), hasProgram: programHasExercises(activeProgram()) || programHasExercises(week), missed: currentMissedWorkout(),
@@ -12443,7 +12555,7 @@ async function deleteOwnAccount(){
   if(!confirm('Son onay: bu işlem geri alınamaz. Emin misin?')) return;
   const {error, table} = await deleteAllUserData(uid);
   if(error){ alert(`Silme tamamlanamadı (${table}): ${error.message}\n\nTekrar denersen kaldığı yerden devam eder.`); return; }
-  setCache = {}; nutCache = {}; pendingSetSaves = {}; nutSaveTimer = {};
+  setCache = {}; thisWeekSetCache = null; nutCache = {}; pendingSetSaves = {}; nutSaveTimer = {};
   clearLocalUserData();
   alert('Tüm verilerin silindi. Giriş kaydın (e-posta ve şifre) uygulama içinden silinemiyor; onun da silinmesi için Gizlilik Politikası sayfasındaki e-posta adresine yaz.');
   await logout();
@@ -12471,7 +12583,7 @@ async function deleteProfile(){
   if(error){ alert(`Silme tamamlanamadı (${table}): ${error.message}`); return; }
   allProfiles = allProfiles.filter(x=>x.id!==uid);
   delete programs[uid];
-  Object.keys(setCache).forEach(k=>{ if(k.startsWith(uid+'_')) delete setCache[k]; });
+  [setCache, thisWeekSetCache||{}].forEach(c=>Object.keys(c).forEach(k=>{ if(k.startsWith(uid+'_')) delete c[k]; }));
   Object.keys(nutCache).forEach(k=>{ if(k.startsWith(uid+'_')) delete nutCache[k]; });
   viewingProfile = currentProfile;
   renderAdminTabs();

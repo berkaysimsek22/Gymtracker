@@ -51,6 +51,7 @@ function extractFunction(name) {
 
 const parts = [
   extractFunction('effectiveDay'),
+  extractFunction('thisWeekDay'),
   extractFunction('renderDashTodayCard'),
 ].join('\n');
 

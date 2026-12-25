@@ -51,6 +51,7 @@ function extractFunction(name) {
 
 const parts = [
   extractFunction('effectiveDay'),
+  extractFunction('thisWeekDay'),
   extractFunction('parseWeightStr'),
   extractFunction('toggleSet'),
 ].join('\n');
@@ -69,14 +70,14 @@ function makeFakeDoc(elements) {
   console.log('== effectiveDay: override varsa override.day_data, yoksa activeProgram()[di] döner ==');
 
   await test('override YOKSA activeProgram()[di] döner', () => {
-    const factory = new Function('getDayOverride', 'activeProgram', extractFunction('effectiveDay') + '\nreturn effectiveDay;');
+    const factory = new Function('getDayOverride', 'activeProgram', extractFunction('effectiveDay') + '\n' + extractFunction('thisWeekDay') + '\nreturn effectiveDay;');
     const baseDay = { name: 'Base' };
     const effectiveDay = factory(() => null, () => ([baseDay]));
     assert.strictEqual(effectiveDay(0), baseDay);
   });
 
   await test('override VARSA override.day_data döner, activeProgram()[di] DEĞİL', () => {
-    const factory = new Function('getDayOverride', 'activeProgram', extractFunction('effectiveDay') + '\nreturn effectiveDay;');
+    const factory = new Function('getDayOverride', 'activeProgram', extractFunction('effectiveDay') + '\n' + extractFunction('thisWeekDay') + '\nreturn effectiveDay;');
     const baseDay = { name: 'Base' };
     const overrideDay = { name: 'Override' };
     const effectiveDay = factory(() => ({ day_data: overrideDay }), () => ([baseDay]));

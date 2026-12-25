@@ -10,4 +10,7 @@ Object.assign(global, {
   readOutbox: () => [],
   isQueuedLogId: () => false,
   exerciseMediaHtml: () => '',
+  // Testler bu haftada çalışır; başka hafta isteyen test kendisi tanımlar.
+  curDayOffset: 0,
+  thisWeekSetCache: null,
 });
