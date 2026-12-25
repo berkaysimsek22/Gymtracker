@@ -248,6 +248,8 @@ button:active{transform:scale(.97)}
 :root[data-theme="light"]{--xa-a:#e85d04;--xa-b1:#aab2bb;--xa-b2:#6f7882;--xa-f1:#7d8690;--xa-f2:#596169;--xa-e:#4c545c;--xa-g:#3a3f45;--xa-g2:#8b929a;--xa-pad:#c9ced4;--xa-l:#dcdcdc}
 @media (prefers-color-scheme:light){:root:not([data-theme="dark"]){--xa-a:#e85d04;--xa-b1:#aab2bb;--xa-b2:#6f7882;--xa-f1:#7d8690;--xa-f2:#596169;--xa-e:#4c545c;--xa-g:#3a3f45;--xa-g2:#8b929a;--xa-pad:#c9ced4;--xa-l:#dcdcdc}}
 ex-anim{display:block}
+.future-note{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px;padding:12px;border-radius:12px;background:var(--surface2);font-size:12px;color:var(--text-sub)}
+.future-note button{flex-shrink:0;min-height:44px}
 ex-anim svg{display:block;width:100%;height:auto;aspect-ratio:340/320}
 ex-anim:not([still]){max-width:320px;margin:0 auto;min-height:200px}
 .xa-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;font-size:13px;font-weight:600;color:var(--text)}
@@ -4349,6 +4351,11 @@ async function selDay(i){curDay=i;curDayOffset=0;persistCurDay();editMode=false;
 // anlik "eski" veriyle geri donup yesil isaretlerin kaybolmasina neden
 // olan tekrarlanan sikayetlerin kaynagi buydu).
 async function renderDayContent(di, skipFetch) {
+  if(curDayOffset>0){
+    const box = document.getElementById('dayContent');
+    if(box && activeProfile()) renderFutureDay(box, di);
+    return;
+  }
   const prog = activeProgram();
   // Gun bazli override (day_overrides) varsa, programin kendisini DEGISTIRMEDEN
   // sadece bu TAKVIM GUNU icin gosterileni degistiriyor - duzenleme ("✏️
@@ -4363,6 +4370,7 @@ async function renderDayContent(di, skipFetch) {
 
   // Load sets for this day
   if(!skipFetch) await loadSetsForDay(uid, di, day.exercises);
+  if(curDayOffset>0) return; // yüklenirken gelecek haftaya geçildi
 
   const overrideBadge = isOverride ? '<span style="font-size:9px;padding:3px 8px;border-radius:8px;background:rgba(56,182,255,.15);color:var(--acc3);border:1px solid rgba(56,182,255,.3);white-space:nowrap">📌 Bugüne özel</span>' : '';
   const dayMenuBtn = canEdit() ? `<button class="btn btn-outline btn-sm" onclick="showDayMenu(${di},this)" title="Gün seçenekleri">⋯</button>` : '';
@@ -4473,16 +4481,40 @@ function canEdit() { return isAdmin() || currentProfile?.id === activeProfile()?
 // degistirir. Bu ozellik ise SADECE belirli bir TAKVIM GUNUNU (ör. "bu
 // Salı farklı") programın kendisine hiç dokunmadan override eder.
 let dayOverrideCache = {}; // dateStr (YYYY-MM-DD) -> day_overrides satırı
-async function loadDayOverrides(userId){
+async function loadDayOverrides(userId, offset=0){
   if(!userId) return;
-  const dates = Array.from({length:7},(_,i)=>localDateStr(dateForDayIndex(i)));
+  const dates = Array.from({length:7},(_,i)=>localDateStr(dateForDayIndex(i, offset)));
   const {data, error} = await sb.from('day_overrides').select('*').eq('user_id', userId).in('date', dates);
   if(error){ console.warn('loadDayOverrides error (scripts/day-overrides-table.sql çalıştırılmamış olabilir):', error); return; }
   dates.forEach(d=>{ delete dayOverrideCache[d]; });
   (data||[]).forEach(row=>{ dayOverrideCache[row.date] = cleanJson(row); });
 }
-function getDayOverride(di){
-  return dayOverrideCache[localDateStr(dateForDayIndex(di))] || null;
+function getDayOverride(di, offset=0){
+  return dayOverrideCache[localDateStr(dateForDayIndex(di, offset))] || null;
+}
+// Gelecek hafta yalnız plan olarak gösterilir. workout_sets haftanın günü başına
+// tek satır tutar; oradan okunsa bu haftanın tikleri gelecek haftada da görünürdü.
+function futureOffset(){ return Math.max(0, curDayOffset); }
+// Antrenman ekranında açık olan günün içeriği: gelecek haftadaysa o haftanın planı.
+function viewedDay(di){
+  const off = futureOffset();
+  if(!off) return effectiveDay(di);
+  const ov = getDayOverride(di, off);
+  return ov ? ov.day_data : programForDate(dateForDayIndex(di, off))[di];
+}
+function goToThisWeek(){ weekOffset = 0; curDayOffset = 0; renderWeekGrid(); renderDayContent(curDay); }
+function renderFutureDay(el, di){
+  const day = viewedDay(di) || {type:'rest'}, dateTxt = dateForDayIndex(di, futureOffset()).toLocaleDateString('tr-TR',{day:'numeric',month:'long',weekday:'long'});
+  const badge = getDayOverride(di, futureOffset()) ? '<span style="font-size:9px;padding:3px 8px;border-radius:8px;background:rgba(56,182,255,.15);color:var(--acc3);border:1px solid rgba(56,182,255,.3);white-space:nowrap">📌 Bu güne özel</span>' : '';
+  const row = (i, ad, sag, tikla)=>`<div class="ex-card"><div class="ex-header" ${tikla}><div class="ex-header-top"><div class="ex-num-badge">${i+1}</div><div class="ex-info"><div class="ex-name-display">${escapeHtml(ad)}</div></div><div class="meta-pill">${escapeHtml(sag)}</div></div></div></div>`;
+  const h = day.hiit||{work:40,rest:20,rounds:8}, a = day.amrap||{timeCapSec:1200,exercises:[]};
+  const body = day.type==='rest' ? '<div class="rest-card"><div class="emoji">😴</div><h3>Dinlenme Günü</h3></div>'
+    : day.type==='hiit'||day.type==='cardio' ? row(0, `${h.work} sn çalışma, ${h.rest||0} sn dinlenme`, `${h.rounds} round`, '')
+    : day.type==='amrap' ? `<div style="font-size:12px;color:var(--text-sub);padding:0 0 8px">${Math.round((a.timeCapSec||1200)/60)} dakikada yapabildiğin kadar tur</div>` + (a.exercises||[]).map((e,i)=>row(i, e.name, `${e.reps} tekrar`, '')).join('')
+    : (day.exercises||[]).map((e,i)=>row(i, e.name, `${e.sets} × ${e.reps}`, `onclick="showExerciseDetailModal(${di},${i})"`)).join('') || '<div class="empty-state">Bu günde hareket yok.</div>';
+  el.innerHTML = `<div class="day-head-row"><div class="day-head-left"><div class="day-head-title">${escapeHtml(day.name||'Dinlenme')}</div>${badge}</div>
+    <div class="day-head-right">${canEdit()?`<button class="btn btn-outline btn-sm" onclick="showDayMenu(${di},this)" title="Gün seçenekleri">⋯</button>`:''}</div></div>
+  <div class="future-note"><span>${escapeHtml(dateTxt)} planı. Setleri o hafta gelince işaretlersin.</span><button class="btn btn-outline btn-sm" onclick="goToThisWeek()">Bu haftaya dön</button></div>${body}`;
 }
 // renderDayContent EKRANDA gosterilecek gunu hep override-aware secerken
 // (isOverride ? dayOverride.day_data : prog[di]) toggleSet/autoFinishIfAllSetsDone/
@@ -4521,9 +4553,9 @@ async function deleteDayOverride(dateStr){
 // içine taşındı (gün başlığı satırının sığması için).
 function showDayMenu(di, btnEl){
   closeDayMenu();
-  const override = getDayOverride(di);
+  const future = futureOffset(), override = getDayOverride(di, future);
   const isOverride = !!override;
-  const canEditHere = canEdit() && !isOverride;
+  const canEditHere = canEdit() && !isOverride && !future;
   const sheet=document.createElement('div');
   sheet.id='dayMenuSheet';
   sheet.style.cssText='position:fixed;inset:0;z-index:9100;background:rgba(0,0,0,.3)';
@@ -4537,7 +4569,7 @@ function showDayMenu(di, btnEl){
   items.push(`<div onclick="openDayOverrideModal(${di})" style="padding:12px 16px;font-size:13px;cursor:pointer">📝 Bu Günü Düzenle</div>`);
   items.push(`<div onclick="deleteDayWorkoutConfirm(${di})" style="padding:12px 16px;font-size:13px;cursor:pointer;color:#ff5c38">🗑 Bu Günün Antrenmanını Sil</div>`);
   if(override) items.push(`<div onclick="restoreDayToProgram(${di})" style="padding:12px 16px;font-size:13px;cursor:pointer;color:var(--acc)">🔄 Programdaki Haline Döndür</div>`);
-  items.push(`<div onclick="repairMissingMuscleTags()" style="padding:12px 16px;font-size:13px;cursor:pointer" title="Geçmişte 'Bu Günü Düzenle/Taşı' ile kaybolan kas grubu etiketlerini onarır">🔧 Kas Gruplarını Onar</div>`);
+  if(!future) items.push(`<div onclick="repairMissingMuscleTags()" style="padding:12px 16px;font-size:13px;cursor:pointer" title="Geçmişte 'Bu Günü Düzenle/Taşı' ile kaybolan kas grubu etiketlerini onarır">🔧 Kas Gruplarını Onar</div>`);
   const itemsHtml = items.map((it,i)=> i<items.length-1 ? it.replace('style="', 'style="border-bottom:1px solid rgba(255,255,255,.06);') : it).join('');
   sheet.innerHTML = `<div style="position:absolute;top:${top}px;left:${Math.max(8,left)}px;background:var(--surface2);border:1px solid var(--border-strong);border-radius:12px;overflow:hidden;min-width:220px;box-shadow:0 8px 32px rgba(0,0,0,.6)">
     ${itemsHtml}
@@ -4548,17 +4580,17 @@ function closeDayMenu(){ document.getElementById('dayMenuSheet')?.remove(); }
 async function deleteDayWorkoutConfirm(di){
   closeDayMenu();
   if(!confirm('Bu günün antrenmanı silinecek, emin misin?')) return;
-  const dateStr = localDateStr(dateForDayIndex(di));
+  const dateStr = localDateStr(dateForDayIndex(di, futureOffset()));
   const prog = activeProgram();
-  const restData = {type:'rest', name:'Dinlenme', day:prog[di].day, warmup:null, exercises:[]};
+  const restData = {type:'rest', name:'Dinlenme', day:prog[di]?.day||CUSTOM_SPLIT_WEEK_DAYS[di], warmup:null, exercises:[]};
   const ok = await saveDayOverride(dateStr, restData);
-  if(ok) renderDayContent(di);
+  if(ok){ renderDayContent(di); renderWeekGrid(); }
 }
 async function restoreDayToProgram(di){
   closeDayMenu();
-  const dateStr = localDateStr(dateForDayIndex(di));
+  const dateStr = localDateStr(dateForDayIndex(di, futureOffset()));
   const ok = await deleteDayOverride(dateStr);
-  if(ok) renderDayContent(di);
+  if(ok){ renderDayContent(di); renderWeekGrid(); }
 }
 
 // Geçmişte "📝 Bu Günü Düzenle"/"🔀 Bu Günü Taşı" ile düzenlenen/taşınan
@@ -4607,12 +4639,13 @@ async function repairMissingMuscleTags(){
 let _dayOverrideEdit = null;
 function openDayOverrideModal(di){
   closeDayMenu();
-  const dateStr = localDateStr(dateForDayIndex(di));
-  const existing = getDayOverride(di);
-  const prog = activeProgram();
+  const off = futureOffset();
+  const dateStr = localDateStr(dateForDayIndex(di, off));
+  const existing = getDayOverride(di, off);
+  const prog = off ? programForDate(dateForDayIndex(di, off)) : activeProgram();
   const base = existing ? existing.day_data : prog[di];
   _dayOverrideEdit = {
-    di, dateStr, moveToDi: di,
+    di, dateStr, off, moveToDi: di,
     type: base.type==='cardio' ? 'hiit' : (base.type||'full'),
     name: base.name||'',
     dayLabel: prog[di].day,
@@ -4716,7 +4749,7 @@ function renderDayOverrideModal(){
     <input value="${escapeHtml(st.name)}" placeholder="ör. Cindy, GB, Dinlenme" onchange="setDayOverrideName(this.value)" style="width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-size:13px;margin-top:4px">
     <label style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-top:14px;display:block">🔀 Bu Günü Taşı</label>
     <select onchange="setDayOverrideMoveTarget(parseInt(this.value))" style="width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-size:13px;margin-top:4px">
-      ${CUSTOM_SPLIT_WEEK_DAYS.map((d,i)=>`<option value="${i}" ${i===st.moveToDi?'selected':''}>${d}${i===st.di?' (bugün burada)':''} · ${localDateStr(dateForDayIndex(i)).split('-').reverse().slice(0,2).join('.')}</option>`).join('')}
+      ${CUSTOM_SPLIT_WEEK_DAYS.map((d,i)=>`<option value="${i}" ${i===st.moveToDi?'selected':''}>${d}${i===st.di?' (bugün burada)':''} · ${localDateStr(dateForDayIndex(i, st.off||0)).split('-').reverse().slice(0,2).join('.')}</option>`).join('')}
     </select>
     <p style="font-size:10px;color:var(--muted);margin-top:4px;line-height:1.5">Farklı bir gün seçip Kaydet'e basarsan bu günün içeriği seçtiğin güne taşınır, aradaki günler (dinlenme günleri dahil) otomatik kayar.</p>
     ${bodyHtml}
@@ -4746,20 +4779,21 @@ function _spliceMovePermutation(srcDi, destDi){
   else { for(let k=destDi;k<=srcDi-1;k++) perm.push({from:k, to:k+1}); }
   return perm;
 }
-async function moveDayDataTo(srcDi, destDi, movedDayData){
+async function moveDayDataTo(srcDi, destDi, movedDayData, off=0){
   if(destDi===srcDi || destDi<0 || destDi>6) return true;
   const uid = activeProfile()?.id;
   if(!uid || !(await readyForStructuralEdit())) return false;
-  const prog = activeProgram();
-  const week = Array.from({length:7}, (_,i) => i===srcDi ? dc(movedDayData) : dc((getDayOverride(i)||{}).day_data || prog[i]));
+  const prog = off ? programForDate(dateForDayIndex(0, off)) : activeProgram();
+  const week = Array.from({length:7}, (_,i) => i===srcDi ? dc(movedDayData) : dc((getDayOverride(i, off)||{}).day_data || prog[i]));
   const [item] = week.splice(srcDi,1);
   week.splice(destDi,0,item);
   const lo = Math.min(srcDi,destDi), hi = Math.max(srcDi,destDi);
   for(let i=lo;i<=hi;i++){
     week[i].day = CUSTOM_SPLIT_WEEK_DAYS[i];
-    const ok = await saveDayOverride(localDateStr(dateForDayIndex(i)), week[i]);
+    const ok = await saveDayOverride(localDateStr(dateForDayIndex(i, off)), week[i]);
     if(!ok) return false;
   }
+  if(off) return true; // işaretli setler bu haftaya ait, yerinde kalır
   // workout_sets/setCache (bkz. changeDay'deki AYNI açıklama) içeriğin
   // kendisiyle BİRLİKTE taşınır - yoksa taşınan günün işaretli/tamamlanmış
   // setleri yeni konumunda "hiç yapılmamış" görünür.
@@ -4785,7 +4819,7 @@ async function saveDayOverrideFromModal(){
   }
   const di = st.di;
   const moving = st.moveToDi!==undefined && st.moveToDi!==di;
-  const ok = moving ? await moveDayDataTo(di, st.moveToDi, dayData) : await saveDayOverride(st.dateStr, dayData);
+  const ok = moving ? await moveDayDataTo(di, st.moveToDi, dayData, st.off||0) : await saveDayOverride(st.dateStr, dayData);
   if(!ok) return;
   closeDayOverrideModal();
   if(moving){ await renderAll(); }
@@ -5180,7 +5214,7 @@ function groupSetHistoryByDay(rows){
 
 let _exDetail = null; // {name, dbRow, localRow, sessions, tab, chart}
 async function showExerciseDetailModal(di, ei){
-  const ex = effectiveDay(di)?.exercises?.[ei];
+  const ex = viewedDay(di)?.exercises?.[ei];
   if(!ex) return;
   await showExerciseDetailModalByName(ex.name);
 }
@@ -5697,6 +5731,9 @@ async function clearDayConfirm(di){
 function changeWeek(dir){
   weekOffset += dir;
   renderWeekGrid();
+  // Üstteki hafta değişince alttaki gün de o haftanınki olur. Geçmiş haftada
+  // gün, eskisi gibi üstüne basılınca açılır.
+  if(weekOffset>=0 && curDayOffset!==weekOffset){ curDayOffset = weekOffset; renderDayContent(curDay); }
 }
 
 // Gecmis/gelecek bir haftaya (weekOffset!==0) gecilince o haftanin
@@ -5722,8 +5759,11 @@ async function ensureWeekSessionsLoaded(offsetVal){
   // Sorgu surerken profil degismis olabilir - artik gecersiz/baska bir
   // kullaniciya ait veriyi ortak onbellege yazmamak icin.
   if(activeProfile()?.id !== uid) return;
+  if(offsetVal>0) await loadDayOverrides(uid, offsetVal);
+  if(activeProfile()?.id !== uid) return;
   weekSessionCacheExtra[key] = data || [];
   renderWeekGrid();
+  if(offsetVal>0 && curDayOffset===offsetVal) renderDayContent(curDay);
 }
 
 function toggleEdit(){

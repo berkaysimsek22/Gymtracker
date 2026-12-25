@@ -57,6 +57,7 @@ const parts = [
   extractConst('CUSTOM_SPLIT_WEEK_DAYS'),
   extractFunction('dc'),
   extractFunction('localDateStr'),
+  'const futureOffset = () => 0;',
   extractFunction('dateForDayIndex'),
   extractFunction('rotateScheduleToStartDay'),
   extractFunction('migrateWorkoutSetsForDayPermutation'),
