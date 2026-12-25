@@ -29,7 +29,7 @@ test('cleanJson boş girdiler', () => {
 });
 test('kütüphaneler repodan, sürümü adında yazılı dosyalardan yüklenir', () => {
   // Kendi dosyalarımız sürümsüz ve repoda; geri kalan her şey sürümlü kütüphane olmalı
-  const own = /src="(exercise-anim|exercise-info|program-builder)\.js"/;
+  const own = /src="(exercise-anim|exercise-info|program-builder|muscle-map|food-db)\.js"/;
   const tags = src.match(/<script[^>]+src="[^"]+"/g).filter(t => !own.test(t));
   assert.ok(tags.length && tags.every(t => /src="vendor\/[\w-]+\d+\.\d+\.\d+\.js"/.test(t)), tags.join());
 });

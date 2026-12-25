@@ -90,6 +90,9 @@ const POSE={
   // Dirsekler açık çekiş: üst kol yana açıldığı için yandan kısalmış görünür
   flarerow(p){const hip=[108,228],t=lerp(8,-8,p),s=shOf(hip,t),h=mid([s[0]+88,s[1]+48],[s[0]+32,s[1]-12],p);return {hip,tor:t,head:-2,ank:[238,250],ft:-52,hand:h,load:h,side:-1,ua:lerp(1,.66,p),fa:lerp(1,.9,p)};},
   wraise(p){return {hip:[104,220],tor:lerp(42,38,p),head:lerp(30,22,p),ank:[176,292],arm:[lerp(-8,56,p),lerp(-10,-110,p)],ua:lerp(1,.78,p),fa:lerp(1,.94,p)};},
+  // Kollar öndeyken uzun, yana açılınca izleyene doğru kısalır
+  yanaac(p,o){const hip=o.sit?[122,220]:[140,146],t=o.sit?6:3,s=shOf(hip,t);return {hip,tor:t,head:0,ank:o.sit?[196,292]:[158,292],...(o.sit?{}:{ank2:[126,290]}),hand:mid([s[0]+101,s[1]+4],[s[0]-6,s[1]+20],p),load:mid([s[0]+101,s[1]+4],[s[0]-6,s[1]+20],p),side:-1,ua:lerp(1,.3,p**1.5),fa:lerp(1,.34,p**1.5)};},
+  yanshrug(p){return {hip:[150,146],tor:0,head:0,ank:[150,292],arm:[2,-6],shUp:lerp(0,10,p)};},
   csrow(p){const hip=[128,176],t=48,s=shOf(hip,t),h=mid([s[0]+6,s[1]+101],[s[0]-22,s[1]+56],p);return {hip,tor:t,head:40,ank:[86,290],ft:14,ank2:[72,290],ft2:14,hand:h,load:h,side:-1,ua:lerp(1,.9,p)};},
   bentrow(p,o){const hip=[o.land?118:122,o.land?172:164],t=o.t||54,s=shOf(hip,t),h=mid([s[0]+4,s[1]+101],o.one?[s[0]-34,s[1]+44]:[s[0]-20,s[1]+52],p),q={hip,tor:t,head:t*.65,ank:[o.land?146:152,292],hand:h,load:h,side:-1,ua:lerp(1,.92,p)};if(o.one)q.hand2=o.bench?[s[0]+30,226]:[178,206];if(o.bench){q.ank2=[60,224];q.ft2=100;q.leg2=[24,92];}return q;},
   facepull(p){const hip=[118,148],t=lerp(-2,-7,p),s=shOf(hip,t),h=mid([s[0]+100,s[1]-22],[s[0]+34,s[1]-30],p);return {hip,tor:t,head:0,ank:[136,292],ank2:[96,290],hand:h,load:h,side:-1,ua:lerp(1,.62,p),fa:lerp(1,.8,p)};},
@@ -278,15 +281,15 @@ const LIST={
   onefly:[F,'fly',{one:1},'fcable:328,60','ftowerr',{chest:1,delt:.4},1,['Elini karşı göğsüne çapraz çek','Göğsün gerilene kadar aç']],
   pecdeck:[F,'fly',{sit:1},'fpads','fseat',{chest:1,delt:.3},1,cFL],
   dbfly:[F,'fly',{lie:1},'dbn','fbench',{chest:1,delt:.4},0,['Dirsek hafif bükük, kollarını aç','Kucaklar gibi yukarıda birleştir']],
-  revpecdeck:[B,'reardelt',{},'fpads','fseatb',{rd:1,mid:.6,traps:.3},1,['Kollarını geriye aç','Yavaşça öne getir'],SIT],
-  reardelt:[B,'reardelt',{cross:1},'fcross','ftowers',{rd:1,mid:.6},1,['Kollarını çaprazdan geriye aç','Yavaşça öne getir']],
+  revpecdeck:[S,'yanaac',{sit:1},'grip','revpec',{rd:1,mid:.6,traps:.3},1,['Kollarını geriye aç','Yavaşça öne getir']],
+  reardelt:[S,'yanaac',{},'cable:150,70','yandirek',{rd:1,mid:.6},1,['Kollarını çaprazdan geriye aç','Yavaşça öne getir']],
   bentraise:[F,'bentraise',{},'db','',{rd:1,mid:.5},1,['Gövde öne eğik, kollarını yana aç','Yavaşça indir']],
   upright:[F,'upright',{},'fbar','',{side:1,traps:.8,bi:.3},1,['Dirseklerini omuz hizasına kaldır','Yavaşça indir']],
   sumo:[F,'sumo',{},'kb','',{glute:1,quad:1,add:.8},0,['Dizler ayak ucu yönünde, in','Topuktan iterek kalk']],
   abduction:[F,'abduct',{},'','fseat',{gmed:1},1,['Dizlerini dışa doğru aç','Yavaşça kapat']],
   curtsy:[F,'curtsy',{},'','',{gmed:1,glute:1,quad:.7},0,['Bacağını arkadan çapraz at, in','Ön topuktan iterek kalk']],
   arnold:[F,'arnold',{},'db','fseat',{delt:1,side:.8,tri:.4},1,['Avuçlarını çevirerek yukarı it','Çevirerek göğüs önüne indir']],
-  shrug:[B,'shrug',{},'db','',{traps:1,fore:.4},1,['Omuzlarını kulağına doğru kaldır','Yavaşça indir']],
+  shrug:[S,'yanshrug',{},'dbn','',{traps:1,fore:.4},1,['Omuzlarını kulağına doğru kaldır','Yavaşça indir']],
   bbshrug:[F,'shrug',{},'fbar','',{traps:1,fore:.4},1,['Omuzlarını kulağına doğru kaldır','Yavaşça indir']],
   pinch:[F,'pinch',{},'fdisc','',{fore:1},2,['Diskleri parmaklarınla sıkıştır','Omuzlar geride, tutmaya devam et']],
   twist:[F,'twist',{},'disc','mat',{obl:1,abs:.8},3,['Gövdeni bir yana çevir','Diğer yana çevir']],
@@ -348,6 +351,7 @@ const GEAR={
   dipbars:g=>{line(g,'M150 184H236M226 184V305',8);},benchleft:g=>{line(g,'M52 234V305M108 234V305');rect(g,36,220,84,13,6);},
   bar:g=>{line(g,'M250 305V12H160',7);},lowbar:g=>line(g,'M60 305V146H106',7),
   pulldown:g=>{line(g,'M282 305V6H170',9);line(g,'M150 226V305M120 303H180');rect(g,116,222,70,12,6);line(g,'M203 193H282',6);},
+  revpec:g=>{line(g,'M122 240V305M80 305H290M282 305V60',7);rect(g,80,232,84,12,6);line(g,'M170 176H282',6);slab(g,164,168,4,14,78);},yandirek:g=>line(g,'M150 305V4',8),
   tower:g=>line(g,'M306 305V4M262 6H306',8),towerl:g=>line(g,'M18 305V4',8),towermat:g=>{line(g,'M296 305V4H246',8);rect(g,60,299,140,7,3);},
   rowmach:g=>{line(g,'M110 250V305M80 305H290M322 305V150',7);rect(g,68,242,92,12,6);slab(g,262,244,-62,64,10);},
   csbench:g=>{line(g,'M186 168V305M140 305H236',7);slab(g,184,163,-42,120,13);},rowbench:g=>{line(g,'M76 252V305M226 252V305');rect(g,52,238,200,13,6);},
@@ -411,7 +415,7 @@ function buildSide(svg,x,hot){
   N.ha=P('hand');
   const tip=behind&&kind!=='disc'&&kind!=='chain'?el(svg,'circle',{r:5.5,fill:'var(--xa-g2)',stroke:'var(--xa-e)','stroke-width':1.5}):null;
   return p=>{
-    const q=POSE[pn](p,o), sh=shOf(q.hip,q.tor), ua=q.ua||1, fa=q.fa||1;
+    const q=POSE[pn](p,o), sh=shOf(q.hip,q.tor); if(q.shUp) sh[1]-=q.shUp; const ua=q.ua||1, fa=q.fa||1;
     const leg=(L,ang,ank,ft,off)=>{const h=[q.hip[0]+off*.4,q.hip[1]];let k,e;if(ang){k=fk(h,ang[0],TH);e=fk(k,ang[1],SH);}else{const r=ik(h,[ank[0]+off,ank[1]],TH,SH,q.ks||1);k=r.j;e=r.e;}L.th.at(...h,down(h,k));L.sh.at(...k,down(k,e));L.ft.at(...e,ft||0);return {k,e};};
     const has2=q.leg2||q.ank2;
     leg(Fr,q.leg2||(q.ank2?null:q.leg),q.ank2||q.ank,has2?q.ft2:q.ft,has2?3:8);
@@ -481,6 +485,9 @@ function buildFront(svg,x,hot){
 // [önden kayıt, yandan figürün x kayması, önden figürün x kayması, viewBox]
 const ONDEN={
   wraise:[[F,'wraise',{},'db','fseatb',{traps:.4}],-34,140,'0 62 440 250'],
+  revpecdeck:[[F,'reardelt',{},'fpads','fseatb',{},1,[],SIT],-66,232,'0 42 552 270'],
+  reardelt:[[F,'reardelt',{cross:1},'fcross','ftowers',{}],-60,218,'0 -28 560 340'],
+  shrug:[[F,'shrug',{},'db','',{traps:1,fore:.4}],-40,90,'0 -28 380 340'],
   flarerow:[[F,'flarerow',{},'fcbar','fseatb',{traps:.5,bi:.3}],-56,222,'0 52 490 260'],
 };
 const VB={ohp:'-30 -80 400 394',stepup:'0 -44 340 358',legraise:'-10 -10 370 364',kneeraise:'-10 -10 370 364',t2b:'-10 -40 370 394',hang:'0 -6 340 320',bbseatohp:'0 -30 340 344',dbohp:'0 -20 340 334',mohp:'0 -20 340 334',arnold:'0 -20 340 334',ohext:'0 -20 340 334',ohcable:'0 -36 340 350',landmine:'0 -34 350 348',calf:'0 -26 340 340',calfm:'0 -26 340 340',slcalf:'0 -26 340 340',pullover:'-34 -6 340 320',slrdl:'-26 -6 350 320',superman:'-38 -6 400 320',deadbug:'-10 -6 360 320',rollout:'4 -6 350 320',dragon:'0 -26 356 340',twist:'20 20 300 294',liecurl:'-12 -6 340 320',neckext:'-6 -6 340 320'};
