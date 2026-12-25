@@ -20,6 +20,7 @@
 <script src="exercise-anim.js"></script>
 <script src="exercise-info.js"></script>
 <script src="program-builder.js"></script>
+<script src="muscle-map.js"></script>
 <script>
 // Tema <style> bloğundan ÖNCE, mümkün olan en erken anda uygulanır - yoksa
 // sayfa önce koyu temayla boyanıp bir an sonra açığa döner (flash of wrong theme).
@@ -48,6 +49,7 @@ try{
   --sp-xs:4px;--sp-sm:8px;--sp-md:16px;--sp-lg:24px;--sp-xl:32px;
   --card-shadow:0 4px 24px rgba(0,0,0,.4);
   --body-base:#262626;--body-detail:#303030;--body-muscle:#3d3d3d;
+  --mm-az:#8a451a;--mm-hedef:#e85d04;--mm-fazla:#ffb703;
 }
 /* Acik tema - elle secilince data-theme="light" olarak isaretlenir ve
    localStorage'a yazilir (bkz. toggleTheme()); hic secim yapilmamissa
@@ -58,7 +60,7 @@ try{
   --acc:#5a9e00;--acc-dim:rgba(90,158,0,0.12);--acc-border:rgba(90,158,0,0.3);
   --text:#111111;--text-sub:#555555;--text-muted:#888888;
   --card-shadow:0 2px 12px rgba(0,0,0,.08);
-  --body-base:#dcdcdc;--body-detail:#cfcfcf;--body-muscle:#c2c2c2;
+  --body-base:#dcdcdc;--body-detail:#cfcfcf;--body-muscle:#c2c2c2;--mm-az:#e8b592;
 }
 @media (prefers-color-scheme: light){
   :root:not([data-theme="dark"]){
@@ -67,7 +69,7 @@ try{
     --acc:#5a9e00;--acc-dim:rgba(90,158,0,0.12);--acc-border:rgba(90,158,0,0.3);
     --text:#111111;--text-sub:#555555;--text-muted:#888888;
     --card-shadow:0 2px 12px rgba(0,0,0,.08);
-    --body-base:#dcdcdc;--body-detail:#cfcfcf;--body-muscle:#c2c2c2;
+    --body-base:#dcdcdc;--body-detail:#cfcfcf;--body-muscle:#c2c2c2;--mm-az:#e8b592;
   }
 }
 /* ── "PERFORMANCE IDENTITY" tasarim sistemi ──
@@ -85,6 +87,36 @@ try{
 }
 .bq-board{ padding:16px; }
 .bq-frame-sm{ margin:14px 2px; padding:14px; }
+.mm-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.mm-head h2{font-size:15px;font-weight:700}
+.mm-sum{font-size:12px;color:var(--text-sub);line-height:1.5;margin-top:4px}
+.mm-seg{display:flex;border:1px solid var(--border);border-radius:10px;overflow:hidden;flex-shrink:0}
+.mm-seg button{background:none;border:none;color:var(--text-sub);font-family:inherit;font-size:12px;font-weight:600;padding:0 14px;min-height:36px;cursor:pointer}
+.mm-seg button[aria-pressed=true]{background:var(--acc-dim);color:var(--acc)}
+.mm-body{display:flex;gap:10px;align-items:center;margin-top:12px}
+.mm-body>svg{flex:0 0 auto}
+.mm-body path[data-muscle]{cursor:pointer}
+.mm-list{flex:1;min-width:0}
+.mm-row{display:flex;align-items:center;gap:8px;width:100%;min-height:40px;padding:0 6px;background:none;border:none;border-radius:8px;color:var(--text);font-family:inherit;font-size:13px;font-weight:500;text-align:left;cursor:pointer}
+.mm-row[aria-expanded=true]{background:var(--surface2)}
+.mm-row b{margin-left:auto;font-variant-numeric:tabular-nums}
+.mm-im{flex:0 0 18px;height:18px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#fff;background:var(--body-muscle)}
+:root[data-theme="light"] .mm-im.yok,:root[data-theme="light"] .mm-im.az{color:#111}
+.mm-im.az{background:var(--mm-az)}.mm-im.hedef{background:var(--mm-hedef);color:#111}.mm-im.fazla{background:var(--mm-fazla);color:#111}
+.mm-legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;font-size:12px;color:var(--text-sub)}
+.mm-legend span{display:inline-flex;align-items:center;gap:6px}
+.mm-detail{margin-top:12px;padding:12px;background:var(--surface2);border:1px solid var(--border);border-radius:12px;font-size:13px}
+.mm-detail h3{font-size:14px;font-weight:700}
+.mm-ex{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid var(--border);color:var(--text-sub)}
+.mm-ex b{color:var(--text);white-space:nowrap}
+.mm-tip{margin-top:10px;padding:10px;border-left:3px solid var(--acc);background:var(--acc-dim);border-radius:0 8px 8px 0;line-height:1.5}
+.mm-nav{display:flex;align-items:center;justify-content:space-between;margin-top:16px;padding-top:12px;border-top:1px solid var(--border)}
+.mm-nav button{min-width:44px;min-height:40px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:16px;cursor:pointer}
+.mm-nav button:disabled{opacity:.3;cursor:default}
+.mm-link{background:none;border:none;color:var(--acc);font-family:inherit;font-size:12px;font-weight:600;min-height:36px;padding:0;cursor:pointer}
+.mm-table{width:100%;font-size:12px;color:var(--text-sub);border-collapse:collapse;margin-top:6px}
+.mm-table td,.mm-table th{padding:5px 0;border-bottom:1px solid var(--border);text-align:left;font-weight:500}
+.mm-table td:last-child,.mm-table th:last-child{text-align:right;font-variant-numeric:tabular-nums}
 .bq-frame-sm:empty{ display:none; box-shadow:none; margin:0; border:none; }
 #screen-profile .bq-frame-sm .prof-section{ background:transparent; border:none; box-shadow:none; padding:0; }
 .bq-notes{
@@ -256,7 +288,7 @@ ex-anim:not([still]){max-width:320px;margin:0 auto;min-height:200px}
 .xa-bar button{flex-shrink:0;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--border-strong);background:none;color:var(--text);font-family:inherit;font-size:12px;font-weight:600;cursor:pointer}
 .ex-anim-box{padding:6px 14px 2px}
 .ex-anim-box ex-anim:not([still]){max-width:230px;min-height:150px}
-.ex-anim-box ex-anim:is([n=wraise],[n=flarerow]):not([still]){max-width:320px}
+.ex-anim-box ex-anim:is([n=wraise],[n=flarerow],[n=revpecdeck],[n=reardelt],[n=shrug]):not([still]){max-width:320px}
 #onboardModal .goal-btn:not(.active){color:var(--text)}
 .xa-legend{font-size:11px;color:var(--text-muted);text-align:center;padding:0 0 8px}
 .xa-legend i{display:inline-block;width:9px;height:9px;border-radius:3px;background:var(--xa-a);margin-right:5px}
@@ -758,6 +790,7 @@ ex-anim:not([still]){max-width:320px;margin:0 auto;min-height:200px}
 
     </div>
 
+    <div id="dashMuscleMap" class="bq-frame-sm"></div>
     <div id="dashPRCard" class="bq-frame-sm"></div>
     <div id="dashCalCard" class="bq-frame-sm"></div>
     <div id="dashWeightTrend" class="bq-frame-sm"></div>
@@ -2377,7 +2410,7 @@ async function computeAutoWorkoutKcal(uid){
   let kcal=0, sets=0;
   (data||[]).forEach(row=>{
     if(!row.done_at || localDateStr(new Date(row.done_at))!==today) return;
-    const ex = activeProgram()[row.day_index%7]?.exercises?.[row.exercise_index];
+    const ex = thisWeekDay(row.day_index%7)?.exercises?.[row.exercise_index];
     const met = exerciseMetCategory(ex?.name);
     kcal += met * w * (2.5/60);
     sets++;
@@ -2466,6 +2499,7 @@ async function renderDashboard(){
     renderDashTodayCard(),
     renderDashCalCard(),
     renderDashWater(),
+    renderDashMuscleMap(),
     renderDashPRCard(),
     renderDashWeightTrend(),
     renderDashNote(p.id),
@@ -2489,7 +2523,7 @@ function renderDashMotivation(){
   const p = activeProfile();
   const name = (p?.name||'').split(' ')[0]||'';
   const todayIdx = new Date().getDay()===0?6:new Date().getDay()-1;
-  const today = activeProgram()[todayIdx] || {type:'rest'};
+  const today = thisWeekDay(todayIdx) || {type:'rest'};
   let msg;
   if(today.type==='rest'){
     msg = 'Bugün dinlen, kasların büyüyor 😴';
@@ -2537,7 +2571,7 @@ function renderDashRestSuggestion(){
   const el = document.getElementById('dashRestSuggestion');
   if(!el) return;
   const todayIdx = new Date().getDay()===0?6:new Date().getDay()-1;
-  const today = activeProgram()[todayIdx] || {type:'rest'};
+  const today = thisWeekDay(todayIdx) || {type:'rest'};
   if(today.type!=='rest'){ el.innerHTML=''; return; }
   el.innerHTML = `<div style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--r-sm);padding:12px 14px;font-size:11px;color:var(--text-muted);line-height:1.5">
     💡 Bugün 30 dk yürüyüş önerilir — aktif dinlenme kas gelişimini hızlandırır
@@ -2581,6 +2615,155 @@ async function renderDashPRCard(){
   </div>`).join('');
   el.innerHTML = `<div style="font-size:11px;text-transform:uppercase;letter-spacing:.08em;font-weight:500;color:var(--text-sub);margin-bottom:10px">🏆 Bu Haftanın Rekorları</div>
   <div style="display:flex;flex-direction:column;gap:8px">${cards}</div>`;
+}
+
+// ── HAFTALIK KAS HARİTASI (Ana Sayfa) ── hesaplar muscle-map.js içinde
+let _mm = {uid:null, off:0, side:'front', sel:null, data:null, token:0};
+async function loadMuscleMapData(uid, windowEnd){
+  const weeks = MuscleMap.haftalar(new Date(), windowEnd);
+  const start = weeks[0].bas, end = weeks[weeks.length-1].bit, rows = [];
+  await _setHistoryQueue.catch(()=>{}); // az önce işaretlenen set de okunsun
+  const firstQ = sb.from('set_history').select('logged_at').eq('user_id',uid).order('logged_at',{ascending:true}).limit(1);
+  // Sunucu tek seferde en çok 1000 satır verir.
+  for(let from=0;;from+=1000){
+    const {data, error} = await sb.from('set_history').select('*').eq('user_id',uid).gte('logged_at',start.toISOString()).lt('logged_at',end.toISOString()).order('logged_at',{ascending:true}).order('id').range(from, from+999);
+    if(error) throw error;
+    rows.push(...(data||[]));
+    if((data||[]).length<1000) break;
+  }
+  const {data:first, error:firstErr} = await firstQ;
+  if(firstErr) throw firstErr;
+  const all = withPendingHistory(uid, rows, start, end);
+  const firstAt = [first?.[0]?.logged_at, ...all.map(r=>r.logged_at)].filter(Boolean).reduce((a,b)=>!a||new Date(b)<new Date(a)?b:a, null);
+  return {uid, windowEnd, weeks, rows:all, firstAt};
+}
+// set_history yalnız hareket adını tutar; kullanıcının eklediği hareketin kası programdan ya da listeden bulunur.
+function mmMuscleTexts(){
+  const m = new Map();
+  allExerciseDb().forEach(e=>{ if(e.muscle) m.set(normalizeExName(e.name), e.muscle); });
+  activeProgram().forEach(d=>(d?.exercises||[]).forEach(e=>{ if(e.muscle) m.set(normalizeExName(e.name), e.muscle); }));
+  return m;
+}
+function mmVolumes(rows, weeks, coef){
+  const texts = mmMuscleTexts();
+  return MuscleMap.dagit(rows, weeks).map(w=>({toplam:w.toplam, kas:computeEffectiveMuscleVolume(Object.entries(w.hareketler).map(([name,sets])=>({name, sets, muscle:texts.get(normalizeExName(name))||''})), coef)}));
+}
+async function renderDashMuscleMap(){
+  const el = document.getElementById('dashMuscleMap'), uid = activeProfile()?.id;
+  if(!el) return;
+  if(!uid){ el.innerHTML=''; return; }
+  if(_mm.uid!==uid) _mm = {uid, off:0, side:'front', sel:null, data:null, token:_mm.token};
+  const token = ++_mm.token;
+  try{
+    const data = await loadMuscleMapData(uid, MuscleMap.pencereSonu(_mm.off));
+    if(token!==_mm.token) return;
+    _mm.data = data;
+  }catch(e){
+    if(token!==_mm.token) return;
+    console.error('kas haritası yüklenemedi:', e);
+    el.innerHTML = '<div class="empty-state" style="padding:12px">Kas haritası yüklenemedi.<br><button class="btn btn-outline btn-sm" style="margin-top:10px" onclick="renderDashMuscleMap()">Tekrar dene</button></div>';
+    return;
+  }
+  drawMuscleMap();
+}
+function mmSide(side){ _mm.side = side; drawMuscleMap(); }
+function mmSelect(id){ _mm.sel = _mm.sel===id ? null : id; drawMuscleMap(); if(_mm.sel) document.getElementById('mmDetail')?.scrollIntoView({block:'nearest'}); }
+function mmWeek(off){
+  if(off>0) return;
+  _mm.off = off;
+  if(_mm.data?.windowEnd===MuscleMap.pencereSonu(off)) drawMuscleMap(); else renderDashMuscleMap();
+}
+function mmBarsSvg(totals, trend, weeks, selected){
+  const W=320, H=138, L=24, base=112, top=16, slot=(W-L)/weeks.length, max=Math.max(10, Math.ceil(Math.max(...totals)/10)*10);
+  const x=i=>L+slot*(i+.5), y=v=>base-(base-top)*v/max;
+  const grid=[0,max/2,max].map(v=>`<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--border)"/><text x="${L-6}" y="${y(v)+3}" text-anchor="end">${v}</text>`).join('');
+  const bars=weeks.map((w,i)=>{
+    const v=totals[i], sel=i===selected, h=base-y(v), r=Math.min(4,h);
+    return `<g role="button" tabindex="0" style="cursor:pointer" aria-label="${MuscleMap.haftaAdi(w)}: ${v} set" onclick="mmWeek(${w.sira})" onkeydown="if(event.key==='Enter')mmWeek(${w.sira})"><title>${MuscleMap.haftaAdi(w)}: ${v} set</title><rect x="${x(i)-slot/2}" y="0" width="${slot}" height="${H}" fill="transparent"/>${
+      v?`<path d="M${x(i)-10} ${base}V${y(v)+r}q0 ${-r} ${r} ${-r}h${20-2*r}q${r} 0 ${r} ${r}V${base}Z" fill="var(--acc)" opacity="${sel?1:.45}"/>`:''}<text x="${x(i)}" y="128" text-anchor="middle" ${sel?'style="fill:var(--text);font-weight:700"':''}>${w.bas.getDate()}.${w.bas.getMonth()+1}</text></g>`;
+  }).join('');
+  const line=trend?`<path d="M${x(trend.x0)} ${y(trend.y0)}L${x(trend.x1)} ${y(trend.y1)}" stroke="var(--text)" stroke-width="2" stroke-linecap="round" pointer-events="none"/>`:'';
+  const lab=`<text x="${x(selected)}" y="${y(totals[selected])-5}" text-anchor="middle" style="fill:var(--text);font-weight:700;font-size:12px;paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round">${totals[selected]}</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;font-size:10px;fill:var(--text-sub)">${grid}${bars}${line}${lab}</svg>`;
+}
+function mmLineSvg(vals, weeks, selected, min, max){
+  const W=300, H=112, L=22, base=90, top=14, hi=Math.max(max, ...vals.filter(v=>v!==null))*1.1, slot=(W-L)/weeks.length;
+  const x=i=>L+slot*(i+.5), y=v=>base-(base-top)*v/hi;
+  const pts=vals.map((v,i)=>v===null?null:[x(i),y(v),i]).filter(Boolean);
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Haftalık set: ${vals.map((v,i)=>v===null?'':`${MuscleMap.haftaAdi(weeks[i])} ${MuscleMap.say(v)}`).filter(Boolean).join(', ')}" style="display:block;font-size:10px;fill:var(--text-sub)">
+    <rect x="${L}" y="${y(max)}" width="${W-L}" height="${y(min)-y(max)}" fill="var(--text)" opacity=".08"/>
+    ${[min,max].map(v=>`<text x="${L-5}" y="${y(v)+3}" text-anchor="end">${v}</text>`).join('')}
+    <line x1="${L}" x2="${W}" y1="${base}" y2="${base}" stroke="var(--border-strong)"/><text x="${L-5}" y="${base+3}" text-anchor="end">0</text>
+    ${pts.length>1?`<path d="${pts.map((p,i)=>(i?'L':'M')+p[0]+' '+p[1]).join('')}" fill="none" stroke="var(--acc)" stroke-width="2" stroke-linejoin="round"/>`:''}
+    ${pts.map(p=>`<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="${weeks[p[2]].sira===0?'var(--surface2)':'var(--acc)'}" stroke="${weeks[p[2]].sira===0?'var(--acc)':'var(--surface2)'}" stroke-width="2"/>`).join('')}
+    ${vals[selected]===null?'':`<text x="${x(selected)}" y="${y(vals[selected])-8}" text-anchor="middle" style="fill:var(--text);font-weight:700;font-size:12px;paint-order:stroke;stroke:var(--surface2);stroke-width:4px;stroke-linejoin:round">${MuscleMap.say(vals[selected])}</text>`}
+    ${weeks.map((w,i)=>`<text x="${x(i)}" y="106" text-anchor="middle" ${i===selected?'style="fill:var(--text);font-weight:700"':''}>${w.bas.getDate()}.${w.bas.getMonth()+1}</text>`).join('')}
+  </svg>`;
+}
+// Bu haftanın planından bugün ve sonrasında kalan set (kas başına, etkili).
+function mmPlanLeft(gid, rows, coef){
+  const di = (new Date().getDay()+6)%7, today = localDateStr(new Date());
+  const later = [], todayPlan = thisWeekDay(di);
+  for(let i=di+1;i<7;i++) later.push(thisWeekDay(i));
+  const vol = days=>computePlannedEffectiveMuscleVolume(days, coef)[gid];
+  const doneToday = mmVolumes(rows.filter(r=>localDateStr(new Date(r.logged_at))===today), [{bas:new Date(0), bit:new Date(8.64e15)}], coef)[0].kas[gid].effective;
+  const sets = vol(later).effective + Math.max(0, vol([todayPlan]).effective-doneToday);
+  const next = [todayPlan, ...later].flatMap(d=>d?.type==='full'?d.exercises||[]:[]).find(e=>lookupEffectiveMuscleMap(e.name, e.muscle).primary?.includes(gid));
+  return {sets, next:next?.name};
+}
+function mmDetailHtml(gid, vols, weeks, i, settings, data){
+  const g = MuscleMap.KASLAR.find(k=>k.id===gid), v = vols[i].kas[gid], w = weeks[i], {min,max,coef} = settings, p = activeProfile();
+  const credit = s=>s.direct*MuscleMap.AYAR.birincil+s.indirect*coef;
+  const ex = Object.entries(v.exercises).map(([n,s])=>[n,credit(s),s.direct>0]).sort((a,b)=>b[1]-a[1]);
+  const week = Array.from({length:7},(_,d)=>thisWeekDay(d)).flatMap(d=>d?.type==='full'?d.exercises||[]:[]);
+  const inPlan = week.find(e=>lookupEffectiveMuscleMap(e.name, e.muscle).primary?.includes(gid))?.name;
+  const isNow = w.sira===0, left = isNow ? mmPlanLeft(gid, data.rows, coef) : {sets:0};
+  const fresh = inPlan ? null : exercisesForMuscleGroup(gid).find(e=>{ const h = ExInfo.bul(e.name); return h && ExInfo.uygun(h, trainingLimits(p)) && lookupEffectiveMuscleMap(e.name, e.muscle).primary.includes(gid); })?.name;
+  const tip = MuscleMap.oneri({set:v.effective, min, max, kalan:left.sets, buHafta:isNow, dikkat:(p?.health_flags||[]).length>0||(p?.age>0&&p.age<18), plandaki:left.next||inPlan, yeni:fresh, enCok:ex[0]?.[0]});
+  const series = vols.map((x,j)=>x.kas[gid].effective), done = MuscleMap.tamHaftalar(series, weeks, data.firstAt);
+  const line = series.map((x,j)=>done[j]!==null || (weeks[j].sira===0 && data.firstAt) ? x : null);
+  const st = MuscleMap.durum(v.effective, min, max);
+  return `<div class="mm-detail" id="mmDetail">
+    <div class="mm-head"><h3>${g.ad}</h3><button class="mm-link" onclick="mmSelect('${gid}')">Kapat</button></div>
+    <div class="mm-sum" style="margin:0 0 8px"><b style="color:var(--text)">${MuscleMap.say(v.effective)} set</b> · hedef ${min}–${max} · ${MuscleMap.DURUM[st].ad} · ${MuscleMap.haftaAdi(w)}</div>
+    ${ex.length?ex.map(([n,c,main])=>`<div class="mm-ex"><span>${escapeHtml(n)}${main?'':' (yardımcı)'}</span><b>${MuscleMap.say(c)} set</b></div>`).join(''):'<div class="mm-sum">Bu hafta bu kası çalıştıran tamamlanmış set yok.</div>'}
+    <div style="margin-top:12px">${mmLineSvg(line, weeks, i, min, max)}</div>
+    <div class="mm-sum">${MuscleMap.egilimCumlesi(done, g.ad.toLocaleLowerCase('tr')+' setin')} Gri bant hedef aralığın.</div>
+    <div class="mm-tip">${escapeHtml(tip)}</div>
+  </div>`;
+}
+function drawMuscleMap(){
+  const el = document.getElementById('dashMuscleMap'), data = _mm.data;
+  if(!el || !data) return;
+  if(!data.firstAt){
+    el.innerHTML = '<h2 style="font-size:15px;font-weight:700">Haftalık kas haritası</h2>'+emptyStateHtml('İlk setini tamamlayınca hangi kasına kaç set yaptığın burada görünür.','Antrenmana git','goToTodayWorkout()');
+    return;
+  }
+  const settings = getEffectiveVolumeSettings(), {min,max,coef} = settings, weeks = data.weeks, i = weeks.findIndex(w=>w.sira===_mm.off);
+  const vols = mmVolumes(data.rows, weeks, coef), now = vols[i].kas, state = id=>MuscleMap.durum(now[id].effective, min, max);
+  const fill = {az:'var(--mm-az)', hedef:'var(--mm-hedef)', fazla:'url(#mmHatch)'}, colors = {}, groupOf = {}, count = {yok:0,az:0,hedef:0,fazla:0};
+  MuscleMap.KASLAR.forEach(k=>{
+    const st = state(k.id); count[st]++;
+    (BODY_KEYS_FOR_GROUP[k.id]||[k.id]).forEach(m=>{ groupOf[m]=k.id; if(fill[st]) colors[m]=fill[st]; });
+  });
+  if(!colors.traps) colors.traps = 'var(--body-muscle)';
+  const totals = vols.map(v=>v.toplam), done = MuscleMap.tamHaftalar(totals, weeks, data.firstAt), trend = MuscleMap.egilim(done);
+  const im = st=>`<span class="mm-im ${st}" aria-hidden="true">${MuscleMap.DURUM[st].im}</span>`;
+  const rows = MuscleMap.KASLAR.filter(k=>k.yon===_mm.side).map(k=>`<button class="mm-row" aria-expanded="${_mm.sel===k.id}" aria-label="${k.ad}: ${MuscleMap.say(now[k.id].effective)} set, ${MuscleMap.DURUM[state(k.id)].ad}" onclick="mmSelect('${k.id}')">${im(state(k.id))}${k.ad}<b>${MuscleMap.say(now[k.id].effective)}</b></button>`).join('');
+  const canBack = MuscleMap.haftaBasi(new Date(data.firstAt)) < weeks[i].bas;
+  el.innerHTML = `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><pattern id="mmHatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="var(--mm-fazla)"/><rect width="2" height="6" fill="#a86a00"/></pattern></defs></svg>
+  <div class="mm-head"><h2>Haftalık kas haritası</h2><div class="mm-seg"><button aria-pressed="${_mm.side==='front'}" onclick="mmSide('front')">Ön</button><button aria-pressed="${_mm.side==='back'}" onclick="mmSide('back')">Arka</button></div></div>
+  <div class="mm-sum">${MuscleMap.haftaAdi(weeks[i])}: ${totals[i]?`${totals[i]} set. ${[['hedef','hedefte'],['az','az'],['fazla','fazla'],['yok','çalışmadı']].filter(x=>count[x[0]]).map(x=>`${count[x[0]]} kas ${x[1]}`).join(', ')}.`:'tamamlanmış set yok.'}</div>
+  <div class="mm-body">${bodySvg(_mm.side, 142, colors, m=>`onclick="mmSelect('${groupOf[m]}')"${groupOf[m]===_mm.sel?' style="stroke:var(--text);stroke-width:2"':''}`)}<div class="mm-list">${rows}</div></div>
+  <div class="mm-legend">${Object.keys(MuscleMap.DURUM).map(st=>`<span>${im(st)}${MuscleMap.DURUM[st].ad}</span>`).join('')}</div>
+  <div class="mm-head" style="margin-top:4px"><span class="mm-sum" style="margin:0">Hedef: kas başına haftada ${min}–${max} set. Yardımcı kasa ${MuscleMap.say(coef)} set yazılır.</span><button class="mm-link" onclick="openEvolSettings('mmSettingsPanel', drawMuscleMap)">Değiştir</button></div>
+  <div id="mmSettingsPanel" style="display:none;margin-top:8px;padding:10px;background:var(--surface2);border-radius:10px"></div>
+  ${_mm.sel?mmDetailHtml(_mm.sel, vols, weeks, i, settings, data):''}
+  <div class="mm-nav"><button aria-label="Önceki hafta" ${canBack?'':'disabled'} onclick="mmWeek(${_mm.off-1})">‹</button><b style="font-size:13px">${MuscleMap.haftaAdi(weeks[i])}</b><button aria-label="Sonraki hafta" ${_mm.off<0?'':'disabled'} onclick="mmWeek(${_mm.off+1})">›</button></div>
+  <div style="margin-top:12px">${mmBarsSvg(totals, trend, weeks, i)}</div>
+  <div class="mm-legend" style="margin-top:4px"><span><i style="width:10px;height:10px;border-radius:3px;background:var(--acc)"></i>Haftalık toplam set</span>${trend?'<span><i style="width:16px;height:2px;background:var(--text)"></i>Eğilim (bitmiş haftalar)</span>':''}</div>
+  <div class="mm-sum">${MuscleMap.egilimCumlesi(done, 'toplam setin')}</div>
+  <details><summary class="mm-link" style="display:inline-flex;align-items:center">Tablo olarak gör</summary><table class="mm-table"><tr><th>Hafta</th><th>Set</th></tr>${weeks.map((w,j)=>`<tr><td>${MuscleMap.haftaAdi(w)}</td><td>${totals[j]}</td></tr>`).reverse().join('')}</table></details>`;
 }
 
 // "Kilo Trendi" - weight_logs'tan son 7 kaydi kucuk bir SVG cizgi grafikle gosterir.
@@ -3679,7 +3862,7 @@ async function saveExtraWorkout(name, setsDone){
   closeExtraWorkoutModal();
   // Su an bir dinlenme gunu goruntuleniyorsa, az once kaydedilen antrenmani
   // ("✓ ... / 🗑 Sil") hemen gostersin - sayfa yenilemeye gerek kalmasin.
-  if(activeProgram()[curDay]?.type==='rest') renderDayContent(curDay);
+  if(effectiveDay(curDay)?.type==='rest') renderDayContent(curDay);
   showSuccessToast(`✅ ${name} kaydedildi!`);
 }
 // Dinlenme gununde o GUNUN TAKVIM TARIHINDE zaten loglanmis bir seans var
@@ -4571,6 +4754,17 @@ function matchHistoryToDay(uid, day, workoutDate, rows){
   slots.forEach(sl=>{ if(!sets[sl.ei+'_'+sl.si]) place(sl, left.findIndex(h=>normalizeExName(h.exercise_name)===sl.name)); });
   return {sets, left};
 }
+// Sunucudan gelen set_history satırlarına kuyrukta bekleyenleri ekler, silinenleri çıkarır.
+function withPendingHistory(uid, data, start, end){
+  const rows = new Map((data||[]).map(h=>[h.id, h]));
+  readOutbox().forEach(o=>{
+    if(o.kind==='historyDelete') rows.delete(o.rowId);
+    if(o.kind!=='history' || o.row.user_id!==uid) return;
+    const t = new Date(o.row.logged_at);
+    if(t>=start && t<end) rows.set(o.row.id, o.row);
+  });
+  return [...rows.values()];
+}
 async function loadPastSetsForDay(uid, di, day){
   const offset = curDayOffset, date = dateForDayIndex(di, offset);
   const start = new Date(date); start.setHours(0,0,0,0);
@@ -4581,12 +4775,8 @@ async function loadPastSetsForDay(uid, di, day){
   if(curDayOffset!==offset) return [];
   if(error) showErrorToast('O günün setleri yüklenemedi. Bağlantını kontrol et.');
   // Çevrimdışı yazılıp henüz gönderilmeyenler sunucudakinin önüne geçer.
-  const rows = new Map((data||[]).map(h=>[h.id, h]));
-  readOutbox().forEach(o=>{
-    if(o.kind==='historyDelete') rows.delete(o.rowId);
-    if(o.kind==='history' && o.row.user_id===uid && localDateStr(new Date(o.row.logged_at))===localDateStr(date)) rows.set(o.row.id, o.row);
-  });
-  const {sets, left} = matchHistoryToDay(uid, day, date, [...rows.values()]);
+  const rows = withPendingHistory(uid, data, start, end);
+  const {sets, left} = matchHistoryToDay(uid, day, date, rows);
   Object.keys(setCache).forEach(k=>{ if(k.startsWith(`${uid}_${di}_`)) delete setCache[k]; });
   Object.entries(sets).forEach(([k,v])=>{ setCache[`${uid}_${di}_${k}`] = v; });
   return left;
@@ -5006,9 +5196,9 @@ function buildExCard(ex, di, ei, prevSets, isOverride) {
     // şemalarda 2. ve 3. setin placeholder'ının da yanlışlıkla 1. setin
     // hedefini (ör. "10,8,5" için hep "10") göstermesine yol açıyordu.
     const repTarget = def ? def.reps : (() => {
-      const commaParts = ex.reps.split(',');
+      const commaParts = String(ex.reps||'').split(',');
       if(commaParts.length>1) return (commaParts[s]||commaParts[commaParts.length-1]).trim();
-      return ex.reps.split('-')[0]||'rep';
+      return String(ex.reps||'').split('-')[0]||'rep';
     })();
     const hintHtml = isWarmup
       ? `<div class="warmup-hint">🔥 Isınma seti — hedef ağırlığının ~%40-50'si ile ısın</div>`
@@ -5070,7 +5260,7 @@ function buildExCard(ex, di, ei, prevSets, isOverride) {
     <div class="ex-header-top">
       <div class="ex-num-badge">${ei+1}</div>
       <div class="ex-info"><div class="ex-name-display">${escapeHtml(ex.name)}</div><div class="ex-muscle-display">${(()=>{
-        const isolate = ex.muscle.split('·')[0].split('+')[0].trim();
+        const isolate = (ex.muscle||'').split('·')[0].split('+')[0].trim();
         const region = dashMuscleRegion(ex.muscle);
         const showIsolate = isolate && region.toLowerCase()!==isolate.toLowerCase();
         return '<span style="color:#ef4444;font-weight:500">'+escapeHtml(region)+'</span>'+(showIsolate?'<span style="color:var(--muted)"> · '+escapeHtml(isolate)+'</span>':'');
@@ -5080,7 +5270,7 @@ function buildExCard(ex, di, ei, prevSets, isOverride) {
     <div class="ex-header-actions">
       <div class="ex-meta">
         <div class="meta-pill${comp?' done-pill':''}" id="mp_${di}_${ei}">${done}/${ex.sets}</div>
-        <div class="meta-pill">${escapeHtml(ex.reps)}×${ex.sets}</div>
+        <div class="meta-pill">${escapeHtml(ex.reps||'?')}×${ex.sets}</div>
       </div>
       <button onclick="event.stopPropagation();showExerciseDetailModal(${di},${ei})" title="Hareket detayı (anlatım, geçmiş, grafik, rekorlar)" style="background:none;border:1px solid var(--border);border-radius:6px;color:var(--muted);padding:5px 6px;cursor:pointer;flex-shrink:0;line-height:0;display:flex;align-items:center;font-size:12px">ℹ️</button>
       <button onclick="event.stopPropagation();copyExerciseInfo(${di},${ei},this)" title="Hareket adını kopyala" style="background:none;border:1px solid var(--border);border-radius:6px;color:var(--muted);padding:5px 6px;cursor:pointer;flex-shrink:0;line-height:0;display:flex;align-items:center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>
@@ -5748,7 +5938,8 @@ async function changeDay(di, newDay){
 function changeDayNameOnly(pi, newName){
   const uid = activeProfile()?.id;
   if(!uid) return;
-  programs[uid][pi].name = newName;
+  if(!activeProgram()[pi]) return;
+  activeProgram()[pi].name = newName;
   saveProgram(uid);
 }
 
@@ -5948,8 +6139,14 @@ function woTimerKey(uid, di){ return `wotimer_${uid}_${di}`; }
 function loadWorkoutTimer(uid, di){
   try{
     const raw = localStorage.getItem(woTimerKey(uid, di));
-    return raw ? JSON.parse(raw) : null;
+    return raw ? freshWorkoutTimer(JSON.parse(raw), Date.now()) : null;
   }catch(e){ return null; }
+}
+// Açık unutulan (6 saati geçen) ya da önceki haftadan kalan sayaç yok sayılır.
+function freshWorkoutTimer(t, now){
+  if(!t) return null;
+  if(t.running) return now-t.start>6*3600e3 ? null : t;
+  return t.at && t.at>=mondayOf(new Date(now)).getTime() ? t : null;
 }
 
 function saveWorkoutTimerState(uid, di, state){
@@ -6002,7 +6199,7 @@ function startWorkoutTimer(uid, di){
 function stopWorkoutTimer(uid, di){
   const t = loadWorkoutTimer(uid, di);
   if(t && t.running){
-    saveWorkoutTimerState(uid, di, {start: null, running: false, frozenSec: (Date.now()-t.start)/1000});
+    saveWorkoutTimerState(uid, di, {start: null, running: false, frozenSec: (Date.now()-t.start)/1000, at: Date.now()});
   }
   setupWorkoutTimerDisplay(uid, di);
 }
@@ -6120,7 +6317,7 @@ function computeFinishDayStats(di){
       if(!d.done) continue;
       sets++;
       if(!d.weight || !d.reps){ skipped.push({exercise:ex.name, set:s+1}); continue; }
-      vol+=parseFloat(d.weight||0)*parseInt(d.reps?.split(/[-,]/)[0]||ex.reps.split(/[-,]/)[0]||10);
+      vol+=parseFloat(d.weight||0)*parseInt(d.reps?.split(/[-,]/)[0]||String(ex.reps||'').split(/[-,]/)[0]||10);
     }
   });
   return {sets, vol, skipped};
@@ -9730,7 +9927,7 @@ async function computeWeeklyFatigue(userId){
   (data||[]).forEach(row=>{
     const doneAt=row.done_at?new Date(row.done_at):null;
     if(!doneAt||doneAt<monday||doneAt>=nextMonday) return;
-    const ex=activeProgram()[row.day_index%7]?.exercises?.[row.exercise_index];
+    const ex=thisWeekDay(row.day_index%7)?.exercises?.[row.exercise_index];
     if(!ex) return;
     const groups=classifyExerciseMuscles(ex);
     const w=parseFloat(row.weight)||0;
@@ -9897,6 +10094,24 @@ const EFFECTIVE_MUSCLE_MAP = {
   'sumo squat':{primary:['glute'],secondary:['quad']},
   'pec deck':{primary:['pectoral'],secondary:[]},
   'leg press calf raise':{primary:['calves'],secondary:[]},
+  'flat bench press':{primary:['pectoral'],secondary:['triceps','front_delt']},
+  'flat dumbbell press':{primary:['pectoral'],secondary:['triceps','front_delt']},
+  'smith machine bench press':{primary:['pectoral'],secondary:['triceps','front_delt']},
+  'machine chest press':{primary:['pectoral'],secondary:['triceps','front_delt']},
+  'incline bench press':{primary:['pectoral'],secondary:['triceps','front_delt']},
+  'incline dumbbell press':{primary:['pectoral'],secondary:['triceps','front_delt']},
+  'decline bench press':{primary:['pectoral'],secondary:['triceps']},
+  'decline dumbbell press':{primary:['pectoral'],secondary:['triceps']},
+  'machine shoulder press':{primary:['front_delt'],secondary:['side_delt','triceps']},
+  'neutral grip pulldown':{primary:['lat'],secondary:['biceps']},
+  'renegade row':{primary:['rhomboid'],secondary:['biceps','abs']},
+  'upright row':{primary:['side_delt'],secondary:['traps']},
+  'smith machine lunge':{primary:['glute'],secondary:['quad']},
+  'curtsy lunge':{primary:['glute'],secondary:['quad']},
+  'step up':{primary:['glute'],secondary:['quad']},
+  'stiff leg deadlift':{primary:['hamstring'],secondary:['glute']},
+  'rack pull':{primary:['rhomboid'],secondary:['glute','hamstring','traps']},
+  'roman chair back ext':{primary:['glute'],secondary:['hamstring']},
 };
 // Tam eslesme yoksa alt dize (substring) eslesmesine, o da yoksa mevcut
 // classifyExerciseName'e (tek grup, hepsi direct sayilir) duser - boylece
@@ -9954,7 +10169,7 @@ function computeEffectiveMuscleVolume(entries, coef){
   const result = {};
   ANALYSIS_MUSCLE_GROUPS.forEach(g=>{
     const a = acc[g.id];
-    result[g.id] = {direct:a.direct, indirect:a.indirect, effective:Math.round((a.direct+a.indirect*c)*10)/10, exercises:a.exercises};
+    result[g.id] = {direct:a.direct, indirect:a.indirect, effective:Math.round((a.direct*MuscleMap.AYAR.birincil+a.indirect*c)*10)/10, exercises:a.exercises};
   });
   return result;
 }
@@ -9979,7 +10194,6 @@ function computePlannedEffectiveMuscleVolume(schedule, coef){
 // olan kayitlari sayar (computeWeeklyFatigue ile AYNI hafta/eslesme mantigi)
 // - tamamlanmamis bir set hacme hic eklenmez.
 async function computeActualWeeklyEffectiveVolume(userId, coef){
-  const prog = activeProgram();
   const now=new Date();
   const monday=new Date(now); monday.setDate(now.getDate()-(now.getDay()===0?6:now.getDay()-1)); monday.setHours(0,0,0,0);
   const nextMonday=new Date(monday); nextMonday.setDate(monday.getDate()+7);
@@ -9988,7 +10202,7 @@ async function computeActualWeeklyEffectiveVolume(userId, coef){
   (data||[]).forEach(row=>{
     const doneAt=row.done_at?new Date(row.done_at):null;
     if(!doneAt||doneAt<monday||doneAt>=nextMonday) return;
-    const ex=prog[row.day_index%7]?.exercises?.[row.exercise_index];
+    const ex=thisWeekDay(row.day_index%7)?.exercises?.[row.exercise_index];
     if(!ex || !ex.name) return;
     // Isınma seti (setsDef[row.set_index].type==='warmup') hacme katılmaz -
     // bkz. workingSetCount. setsDef yoksa (Standart hareket) her loglanan
@@ -10005,7 +10219,9 @@ async function computeActualWeeklyEffectiveVolume(userId, coef){
 // localStorage'da saklanir (theme/splitType ile ayni kurulan desen) - DB
 // semasi degisikligi gerektirmez, cihaza ozeldir.
 function getEffectiveVolumeSettings(){
-  const def = {coef:0.5, min:10, max:20};
+  const level = typeof activeProfile==='function' ? activeProfile()?.level : null;
+  const [min, max] = MuscleMap.AYAR.hedef[level] || MuscleMap.AYAR.varsayilan;
+  const def = {coef:MuscleMap.AYAR.ikincil, min, max};
   try{
     const raw = localStorage.getItem('gt_evolSettings');
     if(raw){
@@ -10039,6 +10255,17 @@ function setEvolMode(mode){ _evolMode=mode; renderEffectiveVolumeSection(_evolUi
 // (renderEffectiveVolumeSection) ve split önizlemesindeki "Kas Grubu Analizi"
 // ekranından (renderProgramMuscleAnalysis) ORTAK kullanılır - hangisi açtıysa
 // Kaydet sonrası SADECE o ekran yeniden çizilir (_evolSettingsRerender).
+const EVOL_PANELS = ['evolSettingsPanel','pmaEvolSettingsPanel','mmSettingsPanel'];
+function openEvolSettings(id, rerender){
+  const panel = document.getElementById(id);
+  if(!panel) return;
+  const wasOpen = panel.style.display==='block';
+  EVOL_PANELS.forEach(x=>{ const e = document.getElementById(x); if(e){ e.style.display='none'; e.innerHTML=''; } });
+  if(wasOpen) return;
+  panel.innerHTML = evolSettingsPanelHtml();
+  panel.style.display = 'block';
+  _evolSettingsRerender = rerender;
+}
 function evolSettingsPanelHtml(){
   const s=getEffectiveVolumeSettings();
   return `<div style="display:flex;flex-direction:column;gap:8px">
@@ -10051,22 +10278,8 @@ function evolSettingsPanelHtml(){
     <button onclick="saveEvolSettings()" style="padding:8px;border-radius:8px;background:#e85d04;border:none;color:#0c0c0c;font-weight:700;cursor:pointer;font-size:12px">Kaydet</button>
   </div>`;
 }
-function toggleEvolSettings(){
-  const panel=document.getElementById('evolSettingsPanel');
-  if(!panel) return;
-  if(panel.style.display==='block'){ panel.style.display='none'; return; }
-  panel.innerHTML = evolSettingsPanelHtml();
-  panel.style.display='block';
-  _evolSettingsRerender = () => renderEffectiveVolumeSection(_evolUid);
-}
-function togglePmaEvolSettings(){
-  const panel=document.getElementById('pmaEvolSettingsPanel');
-  if(!panel) return;
-  if(panel.style.display==='block'){ panel.style.display='none'; return; }
-  panel.innerHTML = evolSettingsPanelHtml();
-  panel.style.display='block';
-  _evolSettingsRerender = () => renderProgramMuscleAnalysis();
-}
+function toggleEvolSettings(){ openEvolSettings('evolSettingsPanel', ()=>renderEffectiveVolumeSection(_evolUid)); }
+function togglePmaEvolSettings(){ openEvolSettings('pmaEvolSettingsPanel', ()=>renderProgramMuscleAnalysis()); }
 function saveEvolSettings(){
   const coef=document.getElementById('evolCoefInput').value;
   const min=document.getElementById('evolMinInput').value;

@@ -12,6 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
+globalThis.MuscleMap = require('../muscle-map.js');
 
 const FILE = path.join(__dirname, '..', 'gym_tracker.html');
 const src = fs.readFileSync(FILE, 'utf-8');
@@ -155,8 +156,8 @@ function mondayOfThisWeek() {
       { user_id: 'u1', day_index: 0, exercise_index: 0, set_index: 2, done: true, done_at: doneAt }, // working
     ];
     const fakeSb = { from: () => ({ select: () => ({ eq: () => ({ eq: async () => ({ data: rows }) }) }) }) };
-    const factory = new Function('activeProgram', 'sb', parts + '\nreturn computeActualWeeklyEffectiveVolume;');
-    const fn = factory(() => prog, fakeSb);
+    const factory = new Function('thisWeekDay', 'sb', parts + '\nreturn computeActualWeeklyEffectiveVolume;');
+    const fn = factory(i => prog[i], fakeSb);
     const r = await fn('u1', 0.5);
     assert.strictEqual(r.glute.direct, 2, 'sadece 2 working set sayılmalı, ısınma seti dahil 3 DEĞİL');
   });
