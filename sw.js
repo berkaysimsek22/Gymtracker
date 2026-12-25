@@ -7,7 +7,7 @@ const DATA = 'lockin-data-v1'; // gym_tracker.html yönetir
 const PAGE = 'gym_tracker.html';
 const FILES = [PAGE, 'privacy.html', 'manifest.json', 'icon-192.png', 'icon-512.png',
   'vendor/supabase-js-2.121.0.js', 'vendor/chart-4.4.4.js',
-  'exercise-anim.js', 'exercise-info.js', 'program-builder.js', 'muscle-map.js'];
+  'exercise-anim.js', 'exercise-info.js', 'program-builder.js', 'muscle-map.js', 'food-db.js'];
 
 self.addEventListener('install', e => {
   self.skipWaiting();
