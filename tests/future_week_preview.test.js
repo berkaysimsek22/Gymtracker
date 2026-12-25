@@ -9,10 +9,10 @@ const A = days(['a0', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6']), B = days(['b0', 'b1'
 function setup({ offset, alt = false, overrides = {} }) {
   const deps = `let curDayOffset=${offset}, dayOverrideCache={};
     const A=${JSON.stringify(A)}, B=${JSON.stringify(B)};
-    const canEdit=()=>true, effectiveDay=di=>getDayOverride(di)?.day_data||A[di];
+    const canEdit=()=>true, activeProgram=()=>A;
     const programForDate=d=>${alt}&&localDateStr(d)>=localDateStr(dateForDayIndex(0,1))?B:A;
     const setCache={u_1_0_0:{done:true},u_1_0_1:{done:true},u_1_0_2:{done:true}};`;
-  const names = ['localDateStr', 'dateForDayIndex', 'getDayOverride', 'futureOffset', 'viewedDay', 'renderFutureDay'];
+  const names = ['localDateStr', 'dateForDayIndex', 'getDayOverride', 'effectiveDay', 'thisWeekDay', 'renderFutureDay'];
   const api = load([deps, ...names.map(fn), 'function setOv(o){dayOverrideCache=o;}'], [...names, 'setOv']);
   const o = {}; for (const [off, d] of Object.entries(overrides)) o[api.localDateStr(api.dateForDayIndex(1, +off))] = { day_data: d };
   api.setOv(o);
@@ -29,7 +29,7 @@ test('gelecek haftada tik, yüzde, süre ve Günü Tamamla yok; plan var', () =>
 test('bu haftaya özel gün gelecek haftada görünmez', () => {
   const { api, html } = setup({ offset: 1, overrides: { 0: ozel('Bu hafta özel') } });
   assert.ok(!html.includes('Bu hafta özel') && !html.includes('📌'));
-  assert.strictEqual(api.viewedDay(1).exercises[0].name, 'a1 hareketi');
+  assert.strictEqual(api.effectiveDay(1).exercises[0].name, 'a1 hareketi');
 });
 test('gelecek haftaya özel gün kendi haftasında görünür', () => {
   const { html } = setup({ offset: 1, overrides: { 1: ozel('Gelecek hafta özel') } });
@@ -40,5 +40,5 @@ test('A/B programında gelecek haftanın kendi programı gösterilir', () => {
 });
 test('bu haftada açık gün, bugüne özel hali dahil eskisi gibi', () => {
   const { api } = setup({ offset: 0, overrides: { 0: ozel('Bu hafta özel') } });
-  assert.strictEqual(api.viewedDay(1).exercises[0].name, 'Bu hafta özel');
+  assert.strictEqual(api.effectiveDay(1).exercises[0].name, 'Bu hafta özel');
 });

@@ -12,6 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
+require('./_globals');
 
 const FILE = path.join(__dirname, '..', 'gym_tracker.html');
 const src = fs.readFileSync(FILE, 'utf-8');
