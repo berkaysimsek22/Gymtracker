@@ -1,7 +1,7 @@
 // Uygulama kabuğu çevrimdışı açılsın diye saklanır. Sayfa her zaman önce ağdan
 // istenir, böylece yeni sürüm ilk açılışta gelir; saklanan kopya yalnız bağlantı
 // yokken ya da ağ 4 saniyede yanıt vermezse kullanılır.
-const SHELL = 'lockin-shell-v3';
+const SHELL = 'lockin-shell-v4';
 const FONTS = 'lockin-fonts-v1';
 const DATA = 'lockin-data-v1'; // gym_tracker.html yönetir
 const PAGE = 'gym_tracker.html';

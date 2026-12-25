@@ -87,6 +87,8 @@ const POSE={
   pulldown(p,o){const hip=[146,208],tor=lerp(-3,-14,p),h=[lerp(168,163,p),lerp(26,120,p)],q={hip,tor,head:lerp(-10,-6,p),ank:[214,292],hand:h,side:-1,ua:lerp(1,.88,p),fa:lerp(1,.95,p),load:h};if(o.one)q.hand2=[190,196];if(o.neutral){q.ua=1;}return q;},
   straightarm(p){const hip=[132,150],t=lerp(26,12,p);return {hip,tor:t,head:t*.4,ank:[138,292],arm:[lerp(-118,-14,p),lerp(-126,-20,p)]};},
   cablerow(p){const hip=[108,228],t=lerp(10,-6,p),s=shOf(hip,t),h=mid([s[0]+99,s[1]+24],[hip[0]+34,hip[1]-46],p);return {hip,tor:t,head:0,ank:[238,250],ft:-52,hand:h,load:h,side:-1};},
+  // Dirsekler açık çekiş: bar üst göğse gelir, üst kol yana açıldığı için kısalır
+  flarerow(p){const hip=[108,228],t=lerp(8,-9,p),s=shOf(hip,t),h=mid([s[0]+98,s[1]+28],[s[0]+34,s[1]+4],p);return {hip,tor:t,head:-2,ank:[238,250],ft:-52,hand:h,load:h,side:-1,ua:lerp(1,.66,p),fa:lerp(1,.86,p)};},
   csrow(p){const hip=[128,176],t=48,s=shOf(hip,t),h=mid([s[0]+6,s[1]+101],[s[0]-22,s[1]+56],p);return {hip,tor:t,head:40,ank:[86,290],ft:14,ank2:[72,290],ft2:14,hand:h,load:h,side:-1,ua:lerp(1,.9,p)};},
   bentrow(p,o){const hip=[o.land?118:122,o.land?172:164],t=o.t||54,s=shOf(hip,t),h=mid([s[0]+4,s[1]+101],o.one?[s[0]-34,s[1]+44]:[s[0]-20,s[1]+52],p),q={hip,tor:t,head:t*.65,ank:[o.land?146:152,292],hand:h,load:h,side:-1,ua:lerp(1,.92,p)};if(o.one)q.hand2=o.bench?[s[0]+30,226]:[178,206];if(o.bench){q.ank2=[60,224];q.ft2=100;q.leg2=[24,92];}return q;},
   facepull(p){const hip=[118,148],t=lerp(-2,-7,p),s=shOf(hip,t),h=mid([s[0]+100,s[1]-22],[s[0]+34,s[1]-30],p);return {hip,tor:t,head:0,ank:[136,292],ank2:[96,290],hand:h,load:h,side:-1,ua:lerp(1,.62,p),fa:lerp(1,.8,p)};},
@@ -121,6 +123,8 @@ const FRONT={
   fly(p,o){const y={mid:[0,6],low:[62,-34],high:[-48,62]}[o.d||'mid'],q={ph:lerp(4,92,p),yh:lerp(y[0],y[1],p)};if(o.rev)q.ph=lerp(92,4,p);if(o.one){q.ph=lerp(4,112,p);q.hand2=[34,84];}return {...q,...(o.sit?SIT:{}),...(o.lie?LIE:{})};},
   reardelt(p,o){return {ph:lerp(o.cross?106:90,2,p),yh:0};},
   bentraise(p){const a=lerp(-4,-82,p);return {arm:[a,a-6],sc:.46,headDy:20,hipY:158,over:1};},
+  // Arkadan: oturup öne eğik gövde (kısalmış), dirsekler yana açılıp eller yukarı döner
+  wraise(p){return {...SIT,sc:.7,headDy:14,arm:[lerp(-10,-68,p),lerp(-4,-172,p)],us:lerp(1,.94,p)};},
   upright(p){return {el:[lerp(-10,-98,p),lerp(1,.8,p)],hand:mid([22,101],[28,24],p)};},
   sumo(p){return {hipY:lerp(158,214,p),ankDx:66,ths:lerp(1,.92,p),hand:[4,lerp(97,97,p)],fs:1,es:1};},
   abduct(p){const k=lerp(16,64,p);return {...SIT,kneeDx:k,ankS:[lerp(16,52,p),292],arm:[-14,8],pads:1};},
@@ -217,6 +221,8 @@ const LIST={
   tbar:[S,'bentrow',{land:1,t:48},'rod:28,298','',{...ROW,erec:.4},1,['Tutacağı karnına çek','Yavaşça indir']],
   meadows:[S,'bentrow',{one:1,t:60},'rod:326,298','',{lats:1,mid:.8,bi:.4,rd:.5},1,['Dirseğini geniş tut, geriye çek','Yavaşça indir, gerin']],
   renegade:[S,'pushup',{row:1},'dbn','',{mid:1,lats:.7,abs:.7,bi:.4},1,['Kalça sabit, dirseğini çek','Kontrollü yere bırak']],
+  flarerow:[S,'flarerow',{},'cable:322,262','rowmach',{rd:1,mid:.7,traps:.5,bi:.3},1,['Barı üst göğsüne çek, dirsekler yanda ve yüksek','Kollarını yavaşça uzat']],
+  wraise:[B,'wraise',{},'db','fseatb',{rd:1,mid:.6,traps:.4},1,['Dirseklerini yana aç, kollarınla W yap','Yavaşça indir']],
   facepull:[S,'facepull',{},'cable:322,40','tower',{rd:1,traps:.6,mid:.6},1,['İpi yüzüne çek, dirsekler geniş','Yavaşça uzat']],
   ohp:[S,'ohp',{},'plate','',OHP,1,['Barı başının üstüne it','Köprücük hizasına indir']],
   bbseatohp:[S,'ohp',{seat:1},'plate','seatback2',OHP,1,['Başının üstüne it','Çene hizasına indir']],
