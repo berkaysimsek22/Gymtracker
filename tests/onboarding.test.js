@@ -96,6 +96,7 @@ async function main() {
   {
     const parts = [
       extractConst('ONBOARD_NEW_COLUMNS'),
+      extractConst('PROFILE_PREF_COLUMNS'),
       extractFunction('updateProfileSafe'),
     ].join('\n');
 

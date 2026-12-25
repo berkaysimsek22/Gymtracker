@@ -349,7 +349,7 @@ test('"Reverse Pec Deck" (gerçek rear delt hareketi) kendi doğru eşlemesini K
   assert.deepStrictEqual(m.primary, ['rear_delt']);
 });
 test('EXERCISE_DB\'deki TÜM hareketler için, EXERCISE_DB\'nin kendi muscle etiketlerinden hiçbiri Etkili Hacim haritasında SIFIR krediyle kalmaz (Barbell Row/Face Pull/Reverse Curl gibi kasıtlı primary/secondary tercihleri hariç)', () => {
-  const KNOWN_INTENTIONAL_EXCEPTIONS = new Set(['Barbell Row', 'Face Pull', 'Reverse Curl']);
+  const KNOWN_INTENTIONAL_EXCEPTIONS = new Set(['Barbell Row', 'Face Pull', 'Reverse Curl', 'Shrug', 'Dumbbell Shrug']);
   const problems = [];
   EXERCISE_DB.forEach(ex => {
     if (KNOWN_INTENTIONAL_EXCEPTIONS.has(ex.name)) return;

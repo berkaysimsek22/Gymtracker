@@ -17,6 +17,9 @@
 <title>LOCKIN</title>
 <script src="vendor/supabase-js-2.121.0.js"></script>
 <script src="vendor/chart-4.4.4.js" defer></script>
+<script src="exercise-anim.js"></script>
+<script src="exercise-info.js"></script>
+<script src="program-builder.js"></script>
 <script>
 // Tema <style> bloğundan ÖNCE, mümkün olan en erken anda uygulanır - yoksa
 // sayfa önce koyu temayla boyanıp bir an sonra açığa döner (flash of wrong theme).
@@ -238,7 +241,37 @@ button:active{transform:scale(.97)}
 .wo-ex-row{display:flex;align-items:center;gap:12px;padding:10px 4px;cursor:pointer;border-bottom:1px solid var(--border)}
 .wo-ex-row img{width:44px;height:44px;border-radius:8px;object-fit:cover;background:#fff;flex-shrink:0}
 .wo-ex-thumb-empty{width:44px;height:44px;border-radius:8px;background:var(--surface2);display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0}
+.wo-ex-row ex-anim{width:56px;height:56px;border-radius:8px;background:var(--surface2);flex-shrink:0;overflow:hidden}
 .wo-ex-row-info{flex:1;min-width:0}
+/* Hareket animasyonu (exercise-anim.js) */
+:root{--xa-a:#ff7a1a;--xa-b1:#b4bcc5;--xa-b2:#737c86;--xa-f1:#646c75;--xa-f2:#444b52;--xa-e:#2d3237;--xa-g:#c3c9cf;--xa-g2:#767d85;--xa-pad:#3a3f45;--xa-l:#2b2b2b}
+:root[data-theme="light"]{--xa-a:#e85d04;--xa-b1:#aab2bb;--xa-b2:#6f7882;--xa-f1:#7d8690;--xa-f2:#596169;--xa-e:#4c545c;--xa-g:#3a3f45;--xa-g2:#8b929a;--xa-pad:#c9ced4;--xa-l:#dcdcdc}
+@media (prefers-color-scheme:light){:root:not([data-theme="dark"]){--xa-a:#e85d04;--xa-b1:#aab2bb;--xa-b2:#6f7882;--xa-f1:#7d8690;--xa-f2:#596169;--xa-e:#4c545c;--xa-g:#3a3f45;--xa-g2:#8b929a;--xa-pad:#c9ced4;--xa-l:#dcdcdc}}
+ex-anim{display:block}
+ex-anim svg{display:block;width:100%;height:auto;aspect-ratio:340/320}
+ex-anim:not([still]){max-width:320px;margin:0 auto;min-height:200px}
+.xa-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;font-size:13px;font-weight:600;color:var(--text)}
+.xa-bar button{flex-shrink:0;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--border-strong);background:none;color:var(--text);font-family:inherit;font-size:12px;font-weight:600;cursor:pointer}
+.ex-anim-box{padding:6px 14px 2px}
+.ex-anim-box ex-anim:not([still]){max-width:230px;min-height:150px}
+#onboardModal .goal-btn:not(.active){color:var(--text)}
+.xa-legend{font-size:11px;color:var(--text-muted);text-align:center;padding:0 0 8px}
+.xa-legend i{display:inline-block;width:9px;height:9px;border-radius:3px;background:var(--xa-a);margin-right:5px}
+.ex-help{display:flex;gap:8px;padding:0 0 10px}
+.ex-help .btn{flex:1;min-height:44px}
+.how-list{padding-left:18px;margin:0;display:flex;flex-direction:column;gap:8px;font-size:13px;line-height:1.5}
+.how-h{font-size:12px;font-weight:700;color:var(--text);margin:16px 0 8px}
+.swap-row{display:flex;align-items:center;gap:12px;width:100%;padding:8px;margin-bottom:8px;border-radius:12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);text-align:left;cursor:pointer;font-family:inherit}
+.swap-row ex-anim{width:64px;flex-shrink:0}
+.swap-row.active{border-color:var(--acc);background:var(--acc-dim)}
+.next-card{margin:10px 12px 0;background:var(--surface);border:1px solid var(--acc-border);border-radius:var(--r);padding:16px}
+#dashNextAction:empty{min-height:150px}
+.next-card h2{font-size:19px;font-weight:700;margin:0;letter-spacing:-.01em}
+.next-card p{font-size:13px;line-height:1.5;color:var(--text-sub);margin:4px 0 12px}
+.next-card .btn{width:100%;min-height:48px;font-size:15px}
+.next-card .btn+.btn{margin-top:8px;min-height:44px;font-size:13px}
+.ob-err{border-color:var(--danger)!important}
+.ob-note{font-size:12px;line-height:1.55;color:var(--text-sub);margin-top:8px}
 .wo-ex-row-name{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wo-ex-row-muscle{font-size:11px;color:#ef4444;margin-top:1px}
 .wo-ex-row-arr{color:var(--text-muted);font-size:13px;flex-shrink:0}
@@ -688,6 +721,7 @@ button:active{transform:scale(.97)}
   <div class="person-bar" id="personBar" style="display:none"></div>
 
   <div class="screen active" id="screen-dashboard">
+    <div id="dashNextAction" aria-live="polite"></div>
     <div id="dashCheckinBanner"></div>
     <div class="bq-board" style="margin:10px 12px 0">
 
@@ -1090,10 +1124,7 @@ const sb = supabase.createClient(SUPA_URL, SUPA_KEY, {auth:{storage:offlineAware
 // ── ADMIN EMAIL ──
 const ADMIN_EMAIL = 'berkaysimsek1@gmail.com'; // bunu kendi emailinle değiştir!
 // Uygulamada genel bir "coach" rolü/tablosu yok - tek admin (yukarıdaki
-// ADMIN_EMAIL) zaten her kullanıcıyı görebildiği için "koç" odur. Öğrenci
-// tarafında koçun adını göstermek için profiles tablosunu sorgulayamayız
-// (RLS: öğrenci sadece kendi satırını görür) - bu yüzden burada sabit.
-const COACH_NAME = 'Berkay'; // bunu kendi adınla değiştir!
+// ADMIN_EMAIL) zaten her kullanıcıyı görebildiği için "koç" odur.
 
 // ── DEFAULT PROGRAM ──
 const DEFAULT_PROGRAM = [
@@ -1347,7 +1378,7 @@ async function loadProfile() {
     prof = p2;
     if(!prof){ showLoadRetry(); return; }
   }
-  prof = cleanJson(prof);
+  prof = hydrateProfile(cleanJson(prof));
   currentProfile = prof;
   viewingProfile = prof;
   await loadCustomFoodDB(currentProfile.id);
@@ -1361,7 +1392,7 @@ async function loadProfile() {
       console.error('Kullanıcı listesi yüklenemedi:', allErr);
       allProfiles = allProfiles.length ? allProfiles : [currentProfile];
     } else {
-      allProfiles = all && all.length ? cleanJson(all) : [currentProfile];
+      allProfiles = all && all.length ? cleanJson(all).map(hydrateProfile) : [currentProfile];
     }
   }
 
@@ -1439,19 +1470,43 @@ async function loadExerciseGifCache(){
     renderDayContent(curDay);
   }
 }
-// Isme gore en-yakin ExerciseDB satirini bulur (tam eslesme yoksa, biri
-// digerini iceriyorsa esler - orn. "Weighted Pull Up" ~ "Pull Up").
+// ExerciseDB satırını tam adla bulur. Kısmi eşleşme yapılmaz: "Row" yazınca
+// "band squat row" görseli geliyordu.
 function findExerciseDbRow(name){
   if(!exerciseGifCache || !name) return null;
   const n = normalizeExName(name);
   if(exerciseGifCache.has(n)) return exerciseGifCache.get(n);
-  for(const [key, row] of exerciseGifCache){
-    if(key.includes(n) || n.includes(key)) return row;
-  }
+  const h = exInfo(name);
+  for(const a of h ? [h.ad, ...h.digerAd] : []){ const row = exerciseGifCache.get(normalizeExName(a)); if(row) return row; }
   return null;
 }
 function findExerciseGif(name){
   return findExerciseDbRow(name)?.gif_url || null;
+}
+// ── HAREKET GÖRSELİ VE ANLATIMI (exercise-anim.js, exercise-info.js) ──
+function exInfo(name){ return typeof ExInfo!=='undefined' && typeof ExAnim!=='undefined' ? ExInfo.bul(name) : null; }
+// Kendi animasyonumuz yoksa (kullanıcının eklediği hareket) içe aktarılmış GIF, o da yoksa boş.
+function exerciseMediaHtml(name){
+  const h = exInfo(name);
+  if(h){
+    const k = ExAnim.muscles(h.anim);
+    return `<ex-anim n="${h.anim}" role="group" aria-label="${escapeHtml(name)} hareketinin animasyonu"></ex-anim>
+      <div class="xa-legend"><i aria-hidden="true"></i>${escapeHtml(k.ana.join(', '))}${k.yan.length?` · yardımcı: ${escapeHtml(k.yan.join(', '))}`:''}</div>`;
+  }
+  const gif = findExerciseGif(name);
+  return gif ? `<img src="${escapeHtml(gif)}" alt="${escapeHtml(name)}" loading="lazy" style="width:100%;max-width:280px;border-radius:8px;margin:0 auto 10px;display:block">` : '';
+}
+function exerciseThumbHtml(name){
+  const h = exInfo(name);
+  if(h) return `<ex-anim n="${h.anim}" still></ex-anim>`;
+  const gif = findExerciseGif(name);
+  return gif ? `<img src="${escapeHtml(gif)}" alt="" loading="lazy">` : '<div class="wo-ex-thumb-empty">🏋️</div>';
+}
+const EQUIPMENT_LABELS = {bar:'Barbell',db:'Dumbbell',kablo:'Kablo',makine:'Makine',smith:'Smith makinesi',barfiks:'Barfiks barı',paralel:'Paralel bar',sehpa:'Sehpa'};
+function exerciseEquipmentLabel(name){
+  const h = exInfo(name);
+  if(h) return h.ekipman.length ? EQUIPMENT_LABELS[h.ekipman[0]] : 'Ekipmansız';
+  return findExerciseDbRow(name)?.equipment || '';
 }
 
 async function loadSessionLogs(userId) {
@@ -1747,7 +1802,7 @@ async function replaceProgram(userId, base, alt){
   const prev = programs[userId], prevAlt = altPrograms[userId];
   programs[userId] = base;
   if(alt) altPrograms[userId] = alt; else delete altPrograms[userId];
-  if(await saveProgram(userId)!==false) return true;
+  if(await saveProgram(userId)!==false){ try{ localStorage.setItem('lockin_program_since_'+userId, todayStr()); }catch(e){} return true; }
   programs[userId] = prev;
   if(prevAlt) altPrograms[userId] = prevAlt; else delete altPrograms[userId];
   return false;
@@ -2384,8 +2439,10 @@ async function renderDashboard(){
   renderDashMonthBadge();
   renderDashLastWorkout();
   renderDashRestSuggestion();
+  const nextCard = renderCoachCard('dashboard');
   await renderCheckinBanner();
   await Promise.all([
+    nextCard,
     renderDashTodayCard(),
     renderDashCalCard(),
     renderDashWater(),
@@ -2694,7 +2751,7 @@ async function loadTodayActivityLogs(uid){
   if(!uid) return [];
   const {data, error} = await sb.from('activity_logs').select('*').eq('user_id', uid).eq('date', todayStr()).order('created_at', {ascending:false});
   if(error){ console.error('loadTodayActivityLogs error:', error); return []; }
-  return data||[];
+  return cleanJson(data||[]);
 }
 
 // Araba gösterge paneli gibi yarım daire ("speedometer") ölçer - düz
@@ -2797,7 +2854,7 @@ async function renderDashCalCard(){
   const activities = (await loadTodayActivityLogs(uid)).filter(a=>!(a.activity_type==='workout_auto_edited' && !a.kcal_burned && !a.duration_min));
   const actList = activities.length ? '<div style="margin-top:12px">' + activities.map(a=>{
     const isAuto = a.activity_type==='workout_auto'||a.activity_type==='workout_auto_edited';
-    const label = ACTIVITY_LABELS[a.activity_type] || a.activity_type;
+    const label = ACTIVITY_LABELS[a.activity_type] || escapeHtml(a.activity_type);
     return `<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid rgba(255,255,255,.06)">
       <div style="font-size:12px">${ACTIVITY_ICONS[a.activity_type]||'🏃'} ${label} · ${a.duration_min} dk</div>
       <div style="display:flex;align-items:center;gap:10px">
@@ -2920,7 +2977,11 @@ async function deleteActivityLog(id){
 }
 
 // ── AYLIK HEDEF ("BU AY" kartı — Ana Sayfa + İstatistik) ──
-const MONTHLY_GOAL = 12;
+// Programdaki haftalık antrenman günü × 4; program boşsa 12.
+function monthlyGoal(){
+  const n = (activeProgram()||[]).filter(d=>programHasExercises([d])).length;
+  return n ? n*4 : 12;
+}
 function computeMonthlyWorkoutCount(){
   const now = new Date();
   const y = now.getFullYear(), m = now.getMonth();
@@ -2930,20 +2991,20 @@ function computeMonthlyWorkoutCount(){
   }).length;
 }
 function monthlyGoalColor(count){
-  if(count>=MONTHLY_GOAL) return 'var(--success)';
-  if(count>=10) return 'var(--warning)';
+  if(count>=monthlyGoal()) return 'var(--success)';
+  if(count>=monthlyGoal()-2) return 'var(--warning)';
   return 'var(--acc)';
 }
 function monthlyGoalSubtitle(count){
-  if(count>=MONTHLY_GOAL) return 'Tamamlandı! 🎉';
-  if(count>=10) return 'Az kaldı! 🔥';
+  if(count>=monthlyGoal()) return 'Tamamlandı! 🎉';
+  if(count>=monthlyGoal()-2) return 'Az kaldı! 🔥';
   return 'antrenman';
 }
 // 12/12'ye ulasilinca kutlama (konfeti + toast) sadece bu ay icin BIR KERE
 // gosterilsin diye localStorage'da isaretleniyor - yoksa kart her render
 // oldugunda (ana sayfaya her girişte) tekrar tekrar patlardi.
 function maybeCelebrateMonthlyGoal(uid, count){
-  if(count < MONTHLY_GOAL || !uid) return;
+  if(count < monthlyGoal() || !uid) return;
   const now = new Date();
   const monthKey = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
   const key = `gt_monthCelebrated_${uid}_${monthKey}`;
@@ -2988,7 +3049,7 @@ function renderDashMonthBadge(){
   maybeCelebrateMonthlyGoal(uid, monthCount);
   el.innerHTML = `<div class="bq-wood-badge">
     <div class="bq-wood-label">Bu Ay</div>
-    <div class="bq-wood-value" style="color:${color}">${monthCount}/${MONTHLY_GOAL}</div>
+    <div class="bq-wood-value" style="color:${color}">${monthCount}/${monthlyGoal()}</div>
   </div>`;
 }
 
@@ -3692,6 +3753,9 @@ function minHealthyWeight(cm){ return cm>0 ? Math.ceil(MIN_SAFE_BMI*(cm/100)**2*
 function deficitBlock(p, targetWeight){
   if(!p) return null;
   if(p.age>0 && p.age<18) return {reason:'age', text:'18 yaşından küçükler için otomatik kalori açığı hesaplanmaz; hedefin koruma kalorin olarak ayarlandı. Kilo vermek istiyorsan bir doktor ya da diyetisyenle görüş.'};
+  const flags = p.health_flags || [];
+  if(flags.includes('pregnancy')) return {reason:'pregnancy', text:'Hamilelikte ve emzirirken otomatik kalori açığı hesaplanmaz; gösterilen değer yaklaşık koruma kalorindir. Beslenmeni doktorunla planla.'};
+  if(flags.includes('medical')) return {reason:'medical', text:'Bir sağlık durumu bildirdiğin için otomatik kalori açığı hesaplanmaz; hedefin koruma kalorin olarak ayarlandı. Kilo vermeden önce doktorun ya da diyetisyeninle görüş.'};
   const bmi = bmiOf(p.weight, p.height);
   if(bmi!==null && bmi<MIN_SAFE_BMI) return {reason:'underweight', text:'Kilon boyuna göre sağlıklı aralığın altında. Otomatik kalori açığı hesaplanmaz; hedefin koruma kalorin olarak ayarlandı. Bir doktor ya da diyetisyenle görüşmeni öneririz.'};
   const targetBmi = bmiOf(targetWeight, p.height);
@@ -3744,6 +3808,7 @@ const NUTRITION_CALORIE_FLOORS = {
 };
 const NUTRITION_TRAINING_TYPES = {
   none:    {id:'none',    label:'None/Relaxed',  pal:1.2},
+  light:   {id:'light',   label:'Haftada 2-3 gün', pal:1.45},
   lifting: {id:'lifting', label:'Lifting',       pal:1.55},
   cardio:  {id:'cardio',  label:'Cardio',        pal:1.5},
   both:    {id:'both',    label:'Cardio & Lifting', pal:1.65},
@@ -4383,7 +4448,10 @@ async function renderDayContent(di, skipFetch) {
   const exList = document.getElementById('exList');
   if(!day.exercises || !day.exercises.length){
     console.warn(`renderDayContent: gün ${di} (${day.name}) için exercises dizisi boş/tanımsız`, day);
-    exList.innerHTML = '<div class="empty-state">Egzersiz bulunamadı.'+(canEditHere?' Düzenle moduna geçip egzersiz ekleyebilirsin.':'')+'</div>';
+    exList.innerHTML = !canEdit() ? '<div class="empty-state">Bu günde hareket yok.</div>'
+      : !programHasExercises(activeProgram()) ? emptyStateHtml('Henüz bir programın yok.', 'Programımı hazırla', 'startOnboarding()')
+      : isOverride ? emptyStateHtml('Bu günde hareket yok.', 'Hareket ekle', `openDayOverrideModal(${di})`)
+      : editMode ? '<div class="empty-state">Bu günde hareket yok.</div>' : emptyStateHtml('Bu günde hareket yok.', 'Hareket ekle', 'toggleEdit()');
   } else {
     const prevSetsMap = await loadPreviousSetsMap(uid, day.exercises.map(e=>e.name));
     day.exercises.forEach((ex,ei) => exList.appendChild(buildExCard(ex,di,ei,prevSetsMap[ex.name],isOverride)));
@@ -4897,8 +4965,12 @@ function buildExCard(ex, di, ei, prevSets, isOverride) {
     <div class="edit-field"><label>Dinlenme (sn)</label><input class="edit-input" type="number" value="${ex.restSec}" onchange="editExerciseFieldWithSync(${di},${ei},'restSec',this.value)"></div>
     <div class="edit-field" style="display:flex;align-items:flex-end"><button class="btn btn-danger btn-sm" onclick="delEx(${di},${ei})">🗑 Egzersizi Sil</button></div>
   </div></div>`:'';
-  const gifUrl = findExerciseGif(ex.name);
-  const gifHtml = gifUrl ? `<div class="ex-gif"><img src="${escapeHtml(gifUrl)}" alt="${escapeHtml(ex.name)}" loading="lazy" style="width:100%;max-width:280px;border-radius:8px;margin:0 auto 10px;display:block"></div>` : '';
+  const canSwap = canEdit();
+  const gifHtml = `<div class="ex-anim-box">${exerciseMediaHtml(ex.name)}
+    <div class="ex-help">
+      <button class="btn btn-outline btn-sm" onclick="showExerciseDetailModal(${di},${ei})">Nasıl yapılır?</button>
+      ${canSwap?`<button class="btn btn-outline btn-sm" onclick="openSwapModal(${di},${ei})">Değiştir</button>`:''}
+    </div></div>`;
   card.innerHTML = `<div class="ex-header" onclick="toggleEC('ec_${di}_${ei}')">
     <div class="ex-header-top">
       <div class="ex-num-badge">${ei+1}</div>
@@ -4915,7 +4987,7 @@ function buildExCard(ex, di, ei, prevSets, isOverride) {
         <div class="meta-pill${comp?' done-pill':''}" id="mp_${di}_${ei}">${done}/${ex.sets}</div>
         <div class="meta-pill">${escapeHtml(ex.reps)}×${ex.sets}</div>
       </div>
-      <button onclick="event.stopPropagation();showExerciseDetailModal(${di},${ei})" title="Hareket detayı (GIF, geçmiş, grafik, rekorlar)" style="background:none;border:1px solid var(--border);border-radius:6px;color:var(--muted);padding:5px 6px;cursor:pointer;flex-shrink:0;line-height:0;display:flex;align-items:center;font-size:12px">ℹ️</button>
+      <button onclick="event.stopPropagation();showExerciseDetailModal(${di},${ei})" title="Hareket detayı (anlatım, geçmiş, grafik, rekorlar)" style="background:none;border:1px solid var(--border);border-radius:6px;color:var(--muted);padding:5px 6px;cursor:pointer;flex-shrink:0;line-height:0;display:flex;align-items:center;font-size:12px">ℹ️</button>
       <button onclick="event.stopPropagation();copyExerciseInfo(${di},${ei},this)" title="Hareket adını kopyala" style="background:none;border:1px solid var(--border);border-radius:6px;color:var(--muted);padding:5px 6px;cursor:pointer;flex-shrink:0;line-height:0;display:flex;align-items:center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>
       ${canEditStruct?`<button onclick="event.stopPropagation();delEx(${di},${ei})" title="Egzersizi sil" style="background:none;border:1px solid var(--border);border-radius:6px;color:#ff5c38;padding:5px 6px;cursor:pointer;flex-shrink:0;line-height:0;display:flex;align-items:center">🗑</button>`:''}
     </div>
@@ -5174,23 +5246,100 @@ function renderExDetailBody(){
 }
 function renderExDetailAbout(){
   const {dbRow, localRow, name} = _exDetail;
-  const gifHtml = dbRow?.gif_url
-    ? `<img src="${escapeHtml(dbRow.gif_url)}" alt="${escapeHtml(name)}" style="width:100%;max-width:260px;border-radius:12px;display:block;margin:0 auto 14px;background:#fff">`
-    : `<div style="width:100%;max-width:260px;aspect-ratio:1;margin:0 auto 14px;border-radius:12px;background:var(--surface2);display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-size:12px;text-align:center;padding:20px">GIF henüz eklenmedi<br>(içe aktarma devam ediyor)</div>`;
-  const target = dbRow?.target || reportPrimaryMuscle(localRow?.muscle) || '';
-  const equipment = dbRow?.equipment || '';
-  const secondary = Array.isArray(dbRow?.secondary_muscles) ? dbRow.secondary_muscles : [];
-  const rawInstructions = Array.isArray(dbRow?.instructions) && dbRow.instructions.length ? dbRow.instructions : (localRow?.tip ? [localRow.tip] : []);
-  const instructions = rawInstructions.map(s=>String(s).replace(/^step:?\s*\d+\s*/i,''));
+  const media = exerciseMediaHtml(name);
+  const how = exInfo(name) ? ExInfo.anlat(name) : null;
+  const target = reportPrimaryMuscle(localRow?.muscle) || dbRow?.target || '';
+  const equipment = exerciseEquipmentLabel(name);
+  const chip = (txt,main) => `<span style="background:${main?'var(--acc-dim)':'var(--surface2)'};color:${main?'var(--acc)':'var(--text-sub)'};border:1px solid ${main?'var(--acc-border)':'var(--border)'};padding:4px 12px;border-radius:12px;font-size:12px;font-weight:600">${escapeHtml(txt)}</span>`;
+  // Anlatımı olmayan (kullanıcının eklediği) harekette kendi ipucu gösterilir.
+  const own = how ? '' : (Array.isArray(dbRow?.instructions) && dbRow.instructions.length ? dbRow.instructions : (localRow?.tip ? [localRow.tip] : []));
+  const steps = how ? how.adimlar : [...own].map(x=>String(x).replace(/^step:?\s*\d+\s*/i,''));
   return `
-    ${gifHtml}
-    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px">
-      ${target?`<span style="background:var(--acc-dim);color:var(--acc);border:1px solid var(--acc-border);padding:4px 12px;border-radius:12px;font-size:11px;font-weight:700;text-transform:capitalize">🎯 ${escapeHtml(target)}</span>`:''}
-      ${equipment?`<span style="background:var(--surface2);color:var(--text-muted);border:1px solid var(--border);padding:4px 12px;border-radius:12px;font-size:11px;text-transform:capitalize">🏋️ ${escapeHtml(equipment)}</span>`:''}
-    </div>
-    ${secondary.length?`<div style="margin-bottom:14px"><div style="font-size:10px;text-transform:uppercase;letter-spacing:.8px;color:var(--text-muted);margin-bottom:6px">İkincil Kaslar</div><div style="display:flex;flex-wrap:wrap;gap:6px">${secondary.map(m=>`<span style="background:var(--surface2);border:1px solid var(--border);padding:3px 10px;border-radius:10px;font-size:10px;color:var(--text);text-transform:capitalize">${escapeHtml(m)}</span>`).join('')}</div></div>`:''}
-    ${instructions.length?`<div><div style="font-size:10px;text-transform:uppercase;letter-spacing:.8px;color:var(--text-muted);margin-bottom:8px">Talimatlar</div><ol style="padding-left:18px;display:flex;flex-direction:column;gap:8px;margin:0">${instructions.map(s=>`<li style="font-size:13px;line-height:1.5">${escapeHtml(s)}</li>`).join('')}</ol></div>`:'<div class="empty-state">Bu hareket için henüz talimat eklenmedi.</div>'}
+    ${media || '<div class="empty-state">Bu hareketi sen ekledin, hazır görseli yok.</div>'}
+    <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:6px 0 4px">${target&&!how?chip(target,true):''}${equipment?chip(equipment):''}</div>
+    ${steps.length?`<div class="how-h">Nasıl yapılır</div><ol class="how-list">${steps.map(x=>`<li>${escapeHtml(x)}</li>`).join('')}</ol>`:''}
+    ${how?`<div class="how-h">Sık yapılan hatalar</div><ul class="how-list">${how.hatalar.map(x=>`<li>${escapeHtml(x)}</li>`).join('')}</ul>
+    <p class="ob-note">Eklemde keskin ağrı olursa hareketi bırak ve bir uzmana danış.</p>`:''}
   `;
+}
+// ── HAREKET DEĞİŞTİR ──
+// Aynı kası çalıştıran, kişinin ekipmanına ve sakatlığına uyan seçenekler.
+function trainingLimits(p){ return {equipment:p?.equipment||[], injuries:p?.injuries||[], level:p?.level}; }
+function swapCandidates(ex, limits, dayNames){
+  if(exInfo(ex.name)) return ExInfo.muadiller(ex.name, limits, dayNames).map(h=>h.ad);
+  const own = new Set(classifyExerciseMuscles(ex)), used = new Set(dayNames.map(normalizeExName));
+  return EXERCISE_DB.filter(e=>!used.has(normalizeExName(e.name)) && classifyExerciseMuscles(e).some(m=>own.has(m)) && (!exInfo(e.name) || ExInfo.uygun(exInfo(e.name), limits))).slice(0,6).map(e=>e.name);
+}
+// Yeni hareket set, tekrar ve dinlenmeyi devralır; süreyle yapılanlar kendi hedefini alır.
+function swappedExercise(ex, name){
+  const db = EXERCISE_DB.find(e=>normalizeExName(e.name)===normalizeExName(name)) || {};
+  const timed = v => /\d\s*(sn|dk|m)\b/i.test(String(v||''));
+  const out = {...ex, name, muscle:db.muscle||ex.muscle, tip:db.tip||null};
+  if(timed(ex.reps)!==timed(db.reps) && db.reps){ out.reps = String(db.reps); delete out.setsDef; }
+  return out;
+}
+let _swap = null;
+function openSwapModal(di, ei){
+  const day = effectiveDay(di), ex = day?.exercises?.[ei];
+  if(!ex) return;
+  const names = swapCandidates(ex, trainingLimits(activeProfile()), day.exercises.map(e=>e.name));
+  _swap = {di, ei, from:ex.name, names, pick:names[0]||null, override:!!getDayOverride(di)};
+  renderSwapModal();
+}
+function closeSwapModal(){ document.getElementById('swapModal')?.remove(); _swap = null; }
+function pickSwap(i){ if(!_swap) return; _swap.pick = _swap.names[i]; document.querySelectorAll('#swapModal .swap-row').forEach((b,k)=>{ b.classList.toggle('active', k===i); b.setAttribute('aria-pressed', k===i); }); }
+function renderSwapModal(){
+  document.getElementById('swapModal')?.remove();
+  const {names, from, pick, override} = _swap;
+  const modal = document.createElement('div');
+  modal.id = 'swapModal';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:710;display:flex;align-items:flex-end;justify-content:center';
+  modal.onclick = e=>{ if(e.target===modal) closeSwapModal(); };
+  modal.innerHTML = `<div style="background:var(--surface);width:100%;max-width:480px;max-height:88vh;border-radius:20px 20px 0 0;display:flex;flex-direction:column">
+    <div style="padding:16px;display:flex;justify-content:space-between;gap:12px;align-items:flex-start">
+      <div><h3 style="font-size:19px;font-weight:700;margin:0">Hareketi değiştir</h3><div style="font-size:12px;color:var(--text-muted);margin-top:3px">${escapeHtml(from)} yerine aynı kasları çalıştıran hareketler</div></div>
+      <button onclick="closeSwapModal()" aria-label="Kapat" style="background:none;border:none;color:var(--text-muted);font-size:22px;min-width:44px;min-height:44px;cursor:pointer">✕</button>
+    </div>
+    <div style="overflow-y:auto;padding:0 16px;flex:1">
+      ${names.map((n,i)=>`<button class="swap-row${n===pick?' active':''}" aria-pressed="${n===pick}" onclick="pickSwap(${i})">${exerciseThumbHtml(n)}<span><b style="font-size:14px">${escapeHtml(n)}</b><br><span style="font-size:12px;color:var(--text-muted)">${escapeHtml(exerciseEquipmentLabel(n))}</span></span></button>`).join('')
+        || '<div class="empty-state">Ekipmanına ve sakatlığına uyan başka bir hareket yok.</div>'}
+    </div>
+    ${names.length?`<div style="display:flex;gap:8px;padding:12px 16px calc(16px + env(safe-area-inset-bottom))">
+      <button class="btn ${override?'btn-acc':'btn-outline'}" style="flex:1;min-height:48px" onclick="applySwap(false)">Yalnız bugün</button>
+      ${override?'':'<button class="btn btn-acc" style="flex:1;min-height:48px" onclick="applySwap(true)">Programda değiştir</button>'}
+    </div>`:''}
+  </div>`;
+  document.body.appendChild(modal);
+}
+async function applySwap(permanent){
+  const st = _swap, uid = activeProfile()?.id;
+  if(!st?.pick || !uid) return;
+  const day = effectiveDay(st.di), ex = day?.exercises?.[st.ei];
+  if(!ex || ex.name!==st.from){ closeSwapModal(); return; }
+  const doneSets = Array.from({length:ex.sets},(_,k)=>setCache[`${uid}_${st.di}_${st.ei}_${k}`]).filter(x=>x?.done).length;
+  if(doneSets && !confirm(`Bu harekette ${doneSets} set işaretli. Değiştirirsen yeni hareket sıfırdan başlar, yaptığın setler geçmişte ${ex.name} adıyla kalır. Devam edilsin mi?`)) return;
+  await flushPendingSetSaves();
+  if(!(await readyForStructuralEdit())) return;
+  const next = swappedExercise(ex, st.pick);
+  if(permanent){
+    const prog = activeProgram();
+    prog[st.di].exercises[st.ei] = next;
+    if(await saveProgram(uid)===false){ prog[st.di].exercises[st.ei] = ex; return; }
+  } else {
+    const data = dc(day);
+    data.exercises[st.ei] = next;
+    if(!(await saveDayOverride(localDateStr(dateForDayIndex(st.di)), data))) return;
+  }
+  closeSwapModal();
+  await renderDayContent(st.di);
+  document.getElementById(`ec_${st.di}_${st.ei}`)?.classList.add('open');
+  if(!permanent) return;
+  const others = findOtherDaysWithExercise(st.di, st.from);
+  if(others.length) showSyncExerciseEditModal(others, dis=>{
+    const prog = activeProgram(), norm = normalizeExName(st.from);
+    dis.forEach(d=>prog[d]?.exercises?.forEach((e,k)=>{ if(normalizeExName(e.name)===norm) prog[d].exercises[k] = swappedExercise(e, st.pick); }));
+    saveProgram(uid);
+  });
 }
 function renderExDetailHistory(){
   const {sessions} = _exDetail;
@@ -6709,7 +6858,7 @@ async function renderFavoritePr(uid){
   if(!el) return;
   if(!uid){ el.innerHTML='<div class="empty-state">Henüz yeterli veri yok.</div>'; return; }
   const {data, error} = await sb.from('set_history').select('exercise_name,weight,reps,logged_at').eq('user_id', uid).gt('weight',0).order('logged_at', {ascending:true});
-  if(error || !data || !data.length){ el.innerHTML='<div class="empty-state">Henüz yeterli veri yok.</div>'; return; }
+  if(error || !data || !data.length){ el.innerHTML=emptyStateHtml('En çok gelişen hareketin, ağırlık yazdığın ilk iki antrenmandan sonra burada çıkar.','Antrenmana git','goToTodayWorkout()'); return; }
   const byEx = {};
   data.forEach(r=>{ (byEx[r.exercise_name] ||= []).push(r); });
   let best = null;
@@ -6730,7 +6879,7 @@ async function renderFavoritePr(uid){
         <div class="pr-v" style="font-size:14px">${best.firstWeight} kg → ${best.lastWeight} kg</div>
         <div class="pr-d" style="color:var(--acc4)">🏆 En İyi Gelişim</div>
       </div>`
-    : '<div class="empty-state">Henüz yeterli veri yok.</div>';
+    : '<div class="empty-state">Bir hareketi en az iki kez, ağırlığını yazarak yapınca burada çıkar.</div>';
 }
 
 // "Kişisel Rekorlar" (renderStats) hesaplaması - saf/test edilebilir bir
@@ -6795,7 +6944,7 @@ async function renderStats(){
   document.getElementById('statsGrid').innerHTML=`
     <div class="stat-card"><div class="sc-lbl">Toplam Antrenman</div><div class="sc-val" style="color:${color}">${sessionCache.length}</div><div class="sc-sub">seans</div></div>
     <div class="stat-card"><div class="sc-lbl">Toplam Set</div><div class="sc-val" style="color:${color}">${ts}</div><div class="sc-sub">tamamlandı</div></div>
-    <div class="stat-card"><div class="sc-lbl">Bu Ay</div><div class="sc-val" style="color:${monthColor}">${monthCount} / ${MONTHLY_GOAL}</div><div class="sc-sub" style="color:${monthColor}">${monthSub}</div></div>
+    <div class="stat-card"><div class="sc-lbl">Bu Ay</div><div class="sc-val" style="color:${monthColor}">${monthCount} / ${monthlyGoal()}</div><div class="sc-sub" style="color:${monthColor}">${monthSub}</div></div>
     <div class="stat-card"><div class="sc-lbl">Ort. Hacim</div><div class="sc-val" style="color:${color}">${sessionCache.length?Math.round(tv/sessionCache.length):0}</div><div class="sc-sub">kg/seans</div></div>
     ${tSkipped?`<div class="stat-card"><div class="sc-lbl">Atlanan Set</div><div class="sc-val" style="color:var(--warning)">${tSkipped}</div><div class="sc-sub">ağırlık/tekrar girilmedi</div></div>`:''}`;
   // Load weight logs and draw chart
@@ -7011,7 +7160,7 @@ async function renderSuppStreakCard(uid){
   if(!el) return;
   if(!uid){ el.innerHTML = ''; return; }
   const supps = await loadSupplements(uid);
-  if(!supps.length){ el.innerHTML = '<div class="empty-state">Henüz takviye eklenmedi (Profil &gt; Takviyelerim).</div>'; return; }
+  if(!supps.length){ el.innerHTML = emptyStateHtml('Takip edilen takviye yok.','Takviye ekle',"showScreen('profile',navBtnFor('profile'))"); return; }
   const {data, error} = await sb.from('supplement_logs').select('supplement_id,date').eq('user_id', uid).eq('taken', true);
   if(error){ console.warn('renderSuppStreakCard error:', error); el.innerHTML = '<div class="empty-state">Takviye geçmişi yüklenemedi.</div>'; return; }
   const bySupp = {};
@@ -7205,10 +7354,145 @@ function coachGetNutritionLine(ctx){
   }
   return {type:'on_track', title:'Yolundasın', body:`Bugün için ${remainingKcal} kcal kaldı.`};
 }
+// Ana Sayfa'daki tek "sıradaki adım". ctx: {hasProfile, hasProgram, missed:{day,name}, today:{name,type,count,setsDone,done},
+// checkinDue, daysSinceWeight (null: hiç yok), foodLogged, next:{day,name}}. Eksik alanlar "bilinmiyor" sayılır.
+function coachNextAction(ctx){
+  const t = ctx.today || {};
+  if(!ctx.hasProfile || !ctx.hasProgram) return {id:'setup', title:'Programını hazırla', body:'Birkaç soru cevapla; antrenman programın ve kalori hedefin hazır olsun. 2-3 dakika sürer.', btn:'Başla', run:'startOnboarding()'};
+  if(!t.done && t.setsDone>0) return {id:'workout', title:`${t.name}: devam et`, body:`${t.setsDone} set tamam. Kaldığın yerden sürdür.`, btn:'Antrenmana dön', run:'goToTodayWorkout()'};
+  if(ctx.missed && !t.done) return {id:'missed', title:`${ctx.missed.name} bugüne alınsın mı?`,
+    body: t.type==='rest' ? `${ctx.missed.day} günü yapılmadı, bugün de dinlenme günün.` : `${ctx.missed.day} günü yapılmadı. Bugüne alırsan sonraki günler birer gün kayar.`,
+    btn:'Bugüne al', run:'shiftMissedWorkout()', alt:{btn: t.type==='rest' ? 'Plan böyle kalsın' : 'Bugünkü planla devam et', run:'dismissMissedWorkout()'}};
+  if(!t.done && t.type!=='rest' && t.count>0) return {id:'workout', title:t.name, body:t.type==='full'?`Bugün ${t.count} hareket var.`:'Bugünün antrenmanı hazır.', btn:'Antrenmana başla', run:'goToTodayWorkout()'};
+  if(ctx.checkinDue) return {id:'checkin', title:'Haftanı değerlendir', body:'Antrenman, beslenme ve kilon tek ekranda. 1 dakika sürer.', btn:'Değerlendirmeyi aç', run:'openCheckinModal()'};
+  if(ctx.daysSinceWeight===null || ctx.daysSinceWeight>=7) return {id:'weigh', title:'Tartıl', body: ctx.daysSinceWeight===null ? 'İlk ölçümünü gir, değişimi buradan izle.' : `Son ölçümün ${ctx.daysSinceWeight} gün önce. Sabah aç karnına ölçmek en doğrusu.`, btn:'Kaydet', run:'saveDashWeight()', input:true};
+  if(!ctx.foodLogged) return {id:'food', title:'Bugün yediklerini yaz', body:'Bugün için henüz kayıt yok. Bir öğünle başla.', btn:'Öğün ekle', run:'openTodayNutrition()'};
+  return {id:'done', title:'Bugünlük tamam', body: ctx.next ? `Sıradaki antrenmanın ${ctx.next.day}: ${ctx.next.name}.` : 'Bugün için yapılacak bir şey kalmadı.', btn:'Yediklerimi gör', run:'openTodayNutrition()'};
+}
+function nextActionHtml(c){
+  return `<section class="next-card" data-next="${c.id}"><h2>${escapeHtml(c.title)}</h2><p>${escapeHtml(c.body)}</p>
+    ${c.input?'<input class="prof-input" id="dashWeightInp" inputmode="decimal" placeholder="Kilo (kg)" aria-label="Kilo (kg)" style="margin-bottom:8px">':''}
+    <button class="btn btn-acc" onclick="${c.run}">${c.btn}</button>${c.alt?`<button class="btn btn-outline" onclick="${c.alt.run}">${c.alt.btn}</button>`:''}</section>`;
+}
+// ── KAÇAN ANTRENMAN ──
+// week: bu haftanın 7 günü. Kaçan gün bugüne gelir, bugünden itibaren ilk dinlenme gününe kadar
+// olanlar birer gün kayar, o dinlenme kaçan günün yerine geçer. Yer yoksa null.
+function shiftPlanWeek(week, src, today){
+  if(!(src>=0 && src<today && today<7)) return null;
+  let rest = -1;
+  for(let i=today;i<7;i++) if((week[i]||{}).type==='rest'){ rest = i; break; }
+  if(rest<0) return null;
+  const out = week.map(d=>({...d})), perm = [{from:src, to:today}, {from:rest, to:src}];
+  out[src] = {...week[rest]};
+  out[today] = {...week[src]};
+  for(let k=today;k<rest;k++){ out[k+1] = {...week[k]}; perm.push({from:k, to:k+1}); }
+  out.forEach((d,i)=>{ d.day = (week[i]||{}).day; });
+  return {week:out, perm, last:rest};
+}
+// sessions: bu haftanın {di, name} kayıtları. since: planın başladığı gün (daha öncesi sayılmaz).
+function findMissedWorkout(week, sessions, today, since, dismissed){
+  for(let i=today-1;i>=Math.max(0, since||0);i--){
+    const d = week[i];
+    if(!d || d.type==='rest' || !programHasExercises([d]) || (dismissed||[]).includes(i)) continue;
+    if(sessions.some(x=>x.di===i)) continue;
+    // Aynı adlı gün başka bir tarihte yapıldıysa kaçmış sayılmaz.
+    const same = week.filter((w,k)=>k<today && w && w.type!=='rest' && w.name===d.name).length;
+    if(sessions.filter(x=>x.name===d.name).length>=same) continue;
+    return shiftPlanWeek(week, i, today) ? {di:i, name:d.name||'Antrenman', day:d.day||''} : null;
+  }
+  return null;
+}
+const missedKey = () => 'lockin_missed_no_'+activeProfile()?.id;
+function dismissedMissedDays(){
+  const monday = localDateStr(dateForDayIndex(0));
+  try{ const v = JSON.parse(localStorage.getItem(missedKey())||'null'); return v?.week===monday ? v.days : []; }catch(e){ return []; }
+}
+function thisWeekPlan(){ return Array.from({length:7}, (_,i)=>effectiveDay(i) || {type:'rest', exercises:[]}); }
+function thisWeekSessions(){
+  const di = Object.fromEntries(Array.from({length:7},(_,i)=>[localDateStr(dateForDayIndex(i)), i]));
+  return sessionCache.map(x=>({di:di[localDateStr(new Date(x.logged_at))], name:x.day_name})).filter(x=>x.di!==undefined);
+}
+function planSinceDi(p){
+  let since = '';
+  try{ since = localStorage.getItem('lockin_program_since_'+p.id) || ''; }catch(e){}
+  [p.created_at, p.nutrition_program?.createdAt].forEach(x=>{ if(x && !isNaN(new Date(x))){ const d = localDateStr(new Date(x)); if(d>since) since = d; } });
+  for(let i=0;i<7;i++) if(localDateStr(dateForDayIndex(i))>=since) return i;
+  return 7;
+}
+function currentMissedWorkout(){
+  const p = activeProfile(), today = (new Date().getDay()+6)%7;
+  if(!p || !canEdit()) return null;
+  return findMissedWorkout(thisWeekPlan(), thisWeekSessions(), today, planSinceDi(p), dismissedMissedDays());
+}
+function dismissMissedWorkout(){
+  const m = currentMissedWorkout();
+  if(m) try{ localStorage.setItem(missedKey(), JSON.stringify({week:localDateStr(dateForDayIndex(0)), days:[...dismissedMissedDays(), m.di]})); }catch(e){}
+  renderCoachCard('dashboard');
+}
+let _shifting = false;
+async function shiftMissedWorkout(){
+  const m = currentMissedWorkout(), p = activeProfile(), today = (new Date().getDay()+6)%7;
+  if(!m || _shifting) return;
+  _shifting = true;
+  try{
+    await flushPendingSetSaves();
+    if(!(await readyForStructuralEdit())) return;
+    const plan = shiftPlanWeek(thisWeekPlan(), m.di, today);
+    for(let i=plan.last;i>=today;i--) if(!(await saveDayOverride(localDateStr(dateForDayIndex(i)), dc(plan.week[i])))) return;
+    if(!(await saveDayOverride(localDateStr(dateForDayIndex(m.di)), dc(plan.week[m.di])))) return;
+    await migrateWorkoutSetsForDayPermutation(p.id, plan.perm, altPrograms[p.id] && isAltWeek() ? 7 : 0);
+    curDay = today;
+    await renderAll();
+    await renderDashboard();
+  } finally { _shifting = false; }
+}
+function openTodayNutrition(){
+  curNutDate = todayStr();
+  showScreen('nutrition', navBtnFor('nutrition'));
+}
+async function saveDashWeight(){
+  const w = parseFloat(String(document.getElementById('dashWeightInp')?.value||'').replace(',','.')), p = activeProfile();
+  if(!(w>=30 && w<=300)){ showErrorToast('30 ile 300 kg arasında bir değer gir.'); return; }
+  const {error} = await saveWeightLog(p.id, w, localDateStr());
+  if(error){ showErrorToast('Kilo kaydedilemedi. Tekrar dene.'); return; }
+  p.weight = w;
+  const {error: pErr} = await sb.from('profiles').update({weight:w}).eq('id', p.id);
+  if(pErr) console.error('saveDashWeight profil hatası:', pErr);
+  renderDashboard();
+}
+async function dashboardCoachContext(p){
+  const today = (new Date().getDay()+6)%7, day = effectiveDay(today) || {type:'rest'}, uid = p.id;
+  const [nd, wRes] = await Promise.all([
+    loadNutrition(uid, todayStr()),
+    sb.from('weight_logs').select('date').eq('user_id',uid).order('date',{ascending:false}).limit(1),
+  ]);
+  const last = wRes.data?.[0]?.date;
+  let setsDone = 0;
+  (day.exercises||[]).forEach((ex,ei)=>{ for(let k=0;k<ex.sets;k++) if(setCache[`${uid}_${today}_${ei}_${k}`]?.done) setsDone++; });
+  const week = thisWeekPlan(), nextDi = week.findIndex((d,i)=>i>today && d.type!=='rest');
+  return {
+    hasProfile: !isOnboardingNeeded(p), hasProgram: programHasExercises(activeProgram()) || programHasExercises(week), missed: currentMissedWorkout(),
+    today: {name:day.name||'Antrenman', type:day.type, count:programHasExercises([day]) ? (day.exercises||[]).length || 1 : 0, setsDone, done:thisWeekSessions().some(x=>x.di===today)},
+    checkinDue: isCheckinDueToday(),
+    // Okunamadıysa tartı istemeyelim
+    daysSinceWeight: wRes.error ? 0 : last ? Math.round((new Date(todayStr()+'T00:00:00')-new Date(last+'T00:00:00'))/86400000) : null,
+    foodLogged: !!nd._loadFailed || (nd.meals||[]).some(m=>(m.foods||[]).length),
+    next: nextDi>=0 ? {day:week[nextDi].day, name:week[nextDi].name} : null,
+  };
+}
 function coachCardHtml(c){
   return `<div class="coach-card"><div class="coach-card-title">🧭 ${c.title}</div><div class="coach-card-body">${c.body}</div></div>`;
 }
 async function renderCoachCard(screenName, data){
+  if(screenName==='dashboard'){
+    const el = document.getElementById('dashNextAction'), p = activeProfile();
+    if(!el || !p) return;
+    el.style.display = canEdit() ? '' : 'none';
+    if(!canEdit()) return;
+    const ctx = await dashboardCoachContext(p);
+    if(activeProfile()?.id===p.id) el.innerHTML = nextActionHtml(coachNextAction(ctx));
+    return;
+  }
   if(screenName==='nutrition'){
     const el=document.getElementById('coachCardNutrition');
     if(!el) return;
@@ -7287,7 +7571,7 @@ async function calcMacros(){
 
 function renderMeals(nd){
   const el=document.getElementById('mealsList');
-  if(!nd.meals?.length){el.innerHTML='<div class="empty-state">Henüz öğün eklenmedi.</div>';return;}
+  if(!nd.meals?.length){el.innerHTML=emptyStateHtml('Bu gün için öğün yok.','Öğün ekle','addMeal()');return;}
   el.innerHTML=nd.meals.map((meal,mi)=>{
     let mc=0,mp=0,mcb=0,mf=0;
     meal.foods?.forEach(f=>{mc+=parseFloat(f.kcal||0);mp+=parseFloat(f.protein||0);mcb+=parseFloat(f.carb||0);mf+=parseFloat(f.fat||0);});
@@ -9420,6 +9704,7 @@ const EFFECTIVE_MUSCLE_MAP = {
   'seated leg curl':{primary:['hamstring'],secondary:[]},
   'lying leg curl':{primary:['hamstring'],secondary:[]},
   'walking lunge':{primary:['glute'],secondary:['quad']},
+  'reverse lunge':{primary:['glute'],secondary:['quad']},
   'hip thrust':{primary:['glute'],secondary:[]},
   'leg extension':{primary:['quad'],secondary:[]},
   'standing calf raise':{primary:['calves'],secondary:[]},
@@ -9432,6 +9717,7 @@ const EFFECTIVE_MUSCLE_MAP = {
   // TÜM etiketlerini primary sayıyordu (lookupEffectiveMuscleMap'in isim
   // bazlı fallback'i). Aşağıdakiler bu taramada bulunan, gerçek
   // biyomekaniğe göre primary/secondary ayrımı eklenen hareketler.
+  'pike push up':{primary:['front_delt'],secondary:['side_delt','triceps']},
   'overhead press':{primary:['front_delt'],secondary:['side_delt','triceps']},
   'arnold press':{primary:['front_delt'],secondary:['side_delt']},
   'landmine press':{primary:['front_delt'],secondary:['pectoral']},
@@ -9897,15 +10183,13 @@ function renderProgramMuscleAnalysis(){
 // Tam ExerciseDB kataloğu (~1300 hareket) RapidAPI'nin ücretsiz planında
 // gezilemiyor (bkz. supabase/functions/import-exercisedb/index.ts'teki not),
 // bu yüzden gezilebilir liste olarak zaten var olan yerel EXERCISE_DB
-// (egzersiz ekleme aramasında da kullanılan ayni liste) kullanılıyor - GIF'ler
-// sadece Supabase'e şimdiye kadar içe aktarılmış hareketler için görünüyor,
-// digerleri icin "ℹ️" ile acilan detay modali "GIF henüz eklenmedi" gösterir.
+// (egzersiz ekleme aramasında da kullanılan ayni liste) kullanılıyor.
 let _woExFilter = {search:'', bodyPart:'all', equipment:'all'};
 function renderWoExercises(el){
   const bodyParts = ['all','Göğüs','Sırt','Omuz','Kol','Bacak','Kalça','Karın'];
   const all = allExerciseDb();
   const equipmentSet = new Set();
-  all.forEach(ex=>{ const eq = findExerciseDbRow(ex.name)?.equipment; if(eq) equipmentSet.add(eq); });
+  all.forEach(ex=>{ const eq = exerciseEquipmentLabel(ex.name); if(eq) equipmentSet.add(eq); });
   const equipments = ['all', ...[...equipmentSet].sort((a,b)=>a.localeCompare(b,'tr'))];
   el.innerHTML = `
     <button class="btn btn-outline btn-sm" style="width:100%;margin-bottom:10px" onclick="openAddCustomExerciseModal()">➕ Kendi Hareketini Ekle</button>
@@ -9927,7 +10211,7 @@ function renderWoExerciseList(){
   let items = allExerciseDb().map((ex,i)=>({...ex, _idx:i})).filter(ex=>{
     if(q && !normalizeExName(ex.name).includes(q)) return false;
     if(_woExFilter.bodyPart!=='all' && dashMuscleRegion(ex.muscle)!==_woExFilter.bodyPart) return false;
-    if(_woExFilter.equipment!=='all' && (findExerciseDbRow(ex.name)?.equipment!==_woExFilter.equipment)) return false;
+    if(_woExFilter.equipment!=='all' && (exerciseEquipmentLabel(ex.name)!==_woExFilter.equipment)) return false;
     return true;
   });
   items.sort((a,b)=>a.name.localeCompare(b.name,'tr'));
@@ -9936,10 +10220,9 @@ function renderWoExerciseList(){
   items.forEach(ex=>{
     const letter = ex.name[0].toUpperCase();
     if(letter!==lastLetter){ html += `<div class="wo-ex-letter">${escapeHtml(letter)}</div>`; lastLetter = letter; }
-    const gif = findExerciseDbRow(ex.name)?.gif_url;
     const region = dashMuscleRegion(ex.muscle);
     html += `<div class="wo-ex-row" onclick="showExerciseDetailModalByIndex(${ex._idx})">
-      ${gif?`<img src="${escapeHtml(gif)}" alt="" loading="lazy">`:`<div class="wo-ex-thumb-empty">🏋️</div>`}
+      ${exerciseThumbHtml(ex.name)}
       <div class="wo-ex-row-info"><div class="wo-ex-row-name">${escapeHtml(ex.name)}${ex._custom?' <span style="color:var(--acc);font-size:10px">· Senin</span>':''}</div><div class="wo-ex-row-muscle">${escapeHtml(region)}</div></div>
       <div class="wo-ex-row-arr">ℹ️</div>
     </div>`;
@@ -10166,6 +10449,25 @@ const EXERCISE_DB = [
   {name:'Weighted Decline Sit-Up',muscle:'Rectus Abdominis',muscles:['abs'],sets:3,reps:'12',restSec:60,tip:'Göğüste disk tut',tier:'B'},
   {name:'Plank',muscle:'Core · Transverse Abdominis',muscles:['abs'],sets:3,reps:'30-60 sn',restSec:60,tip:'Kalça hizalı',tier:'B'},
   {name:'Russian Twist',muscle:'Oblik · Core',muscles:['abs'],sets:3,reps:'20',restSec:45,tip:'Yavaş kontrollü dönüş, hız değil ROM önemli',tier:'C'},
+  // Evde/ekipmansız ve hazır programlarda geçen hareketler
+  {name:'Bodyweight Squat',muscle:'Quadriceps · Glute',muscles:['quad','glute_max'],sets:3,reps:'15-20',restSec:60,tip:null,tier:'B'},
+  {name:'Reverse Lunge',muscle:'Glute Max + Quad',muscles:['glute_max','quad'],sets:3,reps:'10-12',restSec:60,tip:null,tier:'A'},
+  {name:'Dumbbell Romanian Deadlift',muscle:'Hamstring · Glute',muscles:['hamstring','glute_max'],sets:3,reps:'10-12',restSec:90,tip:null,tier:'A'},
+  {name:'Single-Leg Glute Bridge',muscle:'Glute Maximus',muscles:['glute_max'],sets:3,reps:'10-12',restSec:60,tip:null,tier:'B'},
+  {name:'Superman',muscle:'Mid Back · Erector',muscles:['mid_back'],sets:3,reps:'12-15',restSec:45,tip:null,tier:'C'},
+  {name:'Knee Push-Up',muscle:'Pectoral · Triceps',muscles:['chest','triceps'],sets:3,reps:'10-15',restSec:60,tip:null,tier:'C'},
+  {name:'Pike Push-Up',muscle:'Anterior Deltoid · Triceps',muscles:['front_delt','triceps'],sets:3,reps:'8-12',restSec:75,tip:null,tier:'B'},
+  {name:'Dumbbell Curl',muscle:'Biceps Brachii',muscles:['biceps'],sets:3,reps:'10-12',restSec:60,tip:null,tier:'A'},
+  {name:'Crunch',muscle:'Rectus Abdominis',muscles:['abs'],sets:3,reps:'12-20',restSec:45,tip:null,tier:'C'},
+  {name:'Dead Bug',muscle:'Core · Transverse Abdominis',muscles:['abs'],sets:3,reps:'10-12',restSec:45,tip:null,tier:'B'},
+  {name:'Standing Calf Raise',muscle:'Gastrocnemius · Soleus',muscles:['calves'],sets:4,reps:'12-15',restSec:45,tip:null,tier:'S'},
+  {name:'Weighted Pull-Up',muscle:'Latissimus Dorsi · Biceps',muscles:['lat','biceps'],sets:4,reps:'5-8',restSec:120,tip:null,tier:'S'},
+  {name:'Weighted Dip',muscle:'Alt Pectoral · Triceps',muscles:['chest','triceps'],sets:3,reps:'6-10',restSec:120,tip:null,tier:'A'},
+  {name:'Overhead Cable Triceps Extension',muscle:'Triceps (Uzun Kafa)',muscles:['triceps'],sets:3,reps:'10-15',restSec:60,tip:null,tier:'S'},
+  {name:'Single Arm Cross Body Pushdown',muscle:'Triceps',muscles:['triceps'],sets:3,reps:'10-15',restSec:60,tip:null,tier:'A'},
+  {name:'Wrist Roller',muscle:'Forearm',muscles:['forearm'],sets:3,reps:'8-12',restSec:60,tip:null,tier:'B'},
+  {name:'Shrug',muscle:'Trapezius',muscles:['mid_back'],sets:3,reps:'10-15',restSec:60,tip:null,tier:'B'},
+  {name:'Dumbbell Shrug',muscle:'Trapezius',muscles:['mid_back'],sets:3,reps:'12-15',restSec:60,tip:null,tier:'B'},
   {name:'Leg Curl',muscle:'Hamstring',muscles:['hamstring'],sets:3,reps:'12',restSec:60,tip:'Seated tercih et',tier:'A'},
 ];
 const EXERCISE_TIER_ORDER = {S:0, A:1, B:2, C:3, D:4};
@@ -11236,14 +11538,9 @@ async function renderCheckinBanner(){
       }
     }
   }
-  if(!isCheckinDueToday()){ el.innerHTML=''; return; }
-  let dismissed = null;
-  try{ dismissed = localStorage.getItem('checkinBannerDismissed'); }catch(e){}
-  if(dismissed === todayStr()){ el.innerHTML=''; return; }
-  el.innerHTML = `<div style="background:rgba(232,93,4,.12);border:1px solid rgba(232,93,4,.3);border-radius:12px;padding:12px 14px;margin:10px 12px 0;display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer" onclick="openCheckinModal()">
-    <span style="font-size:12px;color:var(--text);font-weight:600">📊 Haftalık özet hazır! Check-in yap →</span>
-    <button onclick="event.stopPropagation();dismissCheckinBanner()" style="background:none;border:none;color:var(--text-muted);font-size:16px;cursor:pointer;line-height:1;flex-shrink:0">✕</button>
-  </div>`;
+  // Vakti gelen değerlendirme Ana Sayfa'daki "sıradaki adım" kartında çıkar.
+  el.innerHTML='';
+  if(!isCheckinDueToday()) return;
   const settings = loadCheckinSettings();
   if(settings.notify && 'Notification' in window && Notification.permission==='granted' && 'serviceWorker' in navigator){
     navigator.serviceWorker.ready.then(sw=>sw.showNotification('Haftalık Check-in', {body:'Bu haftanı değerlendir!', icon:'icon-192.png'})).catch(e=>console.error('showNotification error:', e));
@@ -11451,6 +11748,55 @@ async function openCheckinModal(){
 }
 function closeCheckinModal(){ document.getElementById('checkinModal')?.remove(); }
 
+// ── OTOMATİK DEĞERLENDİRME ──
+// Haftanın verisi ve kişinin cevaplarından değerlendirme ve tek öncelik çıkarır. Eksik veri yorumlanmaz, eksik olduğu söylenir.
+function evaluateCheckin(d, fb, p){
+  fb = fb || {}; p = p || {};
+  const w = d?.workout || {}, n = d?.nutrition || {}, wt = d?.weight || {}, lines = [], todo = [];
+  const add = (tone,note) => lines.push({tone,note}), next = (rank,note) => todo.push({rank,note});
+  const target = w.targetDays||0, days = w.days||0, block = deficitBlock(p, p.target_weight);
+  if(!target) add('info','Programında antrenman günü yok, bu yüzden antrenman değerlendirilemedi.');
+  else if(days>=target) add('good',`Planladığın ${target} antrenmanın hepsi tamam.`);
+  else {
+    add(days/target>=.6?'info':'warn', days ? `Planlanan ${target} antrenmanın ${days} tanesi tamam.` : 'Bu hafta kayıtlı antrenman yok.');
+    if(days/target<.6) next(3, target>2 ? `Gelecek hafta ${Math.max(2,Math.min(target-1,days+1))} gün hedefle. Olmayan günleri plandan çıkarmak, yarım bırakmaktan iyidir.` : 'Gelecek hafta iki antrenman gününü takvimine yaz.');
+  }
+  const logged = n.loggedDays||0;
+  if(logged<4){
+    add('info',`Beslenme için ${logged} gün kayıt var. Yorum yapabilmek için en az 4 gün gerekiyor.`);
+    next(4,'Gelecek hafta en az 4 gün yediklerini yaz.');
+  } else {
+    const diff = (n.avgKcal||0)-(n.targetKcal||0), pct = n.targetKcal ? diff/n.targetKcal*100 : 0, prot = n.targetProtein ? (n.avgProtein||0)/n.targetProtein*100 : 100;
+    if(Math.abs(pct)<=10) add('good',`Kalori ortalaman hedefe yakın: ${n.avgKcal} / ${n.targetKcal} kcal.`);
+    else add('warn',`Kalori ortalaman hedefin %${Math.round(Math.abs(pct))} ${pct>0?'üstünde':'altında'}: ${n.avgKcal} / ${n.targetKcal} kcal.`);
+    if(pct<-20) next(1,'Hedefinin çok altında yiyorsun. Hedef kalorine çık; daha az yemek daha iyi sonuç vermez.');
+    if(prot<85){ add('warn',`Protein ortalaman ${n.avgProtein} g, hedefin ${n.targetProtein} g.`); next(5,`Her öğüne bir protein kaynağı ekle; günde ${Math.max(5,Math.round(((n.targetProtein||0)-(n.avgProtein||0))/5)*5)} g daha yeter.`); }
+    else add('good','Protein hedefin tutuyor.');
+  }
+  const body = wt.current || p.weight;
+  if(wt.change===null || wt.change===undefined) add('info','Kilo değişimi için bu hafta ve geçen hafta birer ölçüm gerekiyor.');
+  else {
+    const txt = wt.change===0 ? 'Kilon geçen haftayla aynı.' : `Kilon geçen haftaya göre ${Math.abs(wt.change)} kg ${wt.change>0?'arttı':'azaldı'}.`;
+    const fast = body && wt.change < -body*.01;
+    if(wt.change<0 && block){ add('warn',txt); next(0,'Senin durumunda kilo kaybını bir doktor ya da diyetisyen izlemeli. Bu haftaki düşüşü onlarla konuş.'); }
+    else if(fast){ add('warn',`${txt} Bu hız kas kaybettirebilir.`); next(1,'Günlük kalorini yaklaşık 200 kcal artır; haftada kilonun %1’inden az vermek yeterli.'); }
+    else add('info',`${txt} Tek haftalık değişim su kaynaklı olabilir, birkaç haftaya bak.`);
+  }
+  if(fb.sleep && fb.sleep<=2) next(2,'Bu hafta uykun kötü geçmiş. Gelecek hafta ağırlık artırma, yatış saatini sabitle.');
+  if(fb.energy && fb.energy<=2 && !(fb.sleep<=2)) next(2,'Enerjin düşükse gelecek hafta her hareketten bir set çıkar, ağırlığı koru.');
+  if(fb.motivation && fb.motivation<=2) next(6,'Zor günlerde yalnız ilk iki hareketi yap. Kısa antrenman da sayılır.');
+  if(!todo.length) next(9, target && days>=target ? 'Bütün setlerde üst tekrar sayısına ulaştığın hareketlerde ağırlığı 1-2,5 kg artır.' : 'Aynı planla devam et.');
+  const warn = lines.filter(x=>x.tone==='warn').length, good = lines.filter(x=>x.tone==='good').length;
+  return {name: warn ? 'Bu hafta dikkat edilecek bir şey var' : good ? 'İyi bir hafta' : 'Değerlendirme için az veri var', lines, next:[...todo].sort((a,b)=>a.rank-b.rank).slice(0,2).map(x=>({note:x.note}))};
+}
+function checkinEvalHtml(ev){
+  if(!ev?.lines) return '';
+  const mark = {good:['✓','İyi','var(--success)'], warn:['!','Dikkat','var(--warning)'], info:['·','Bilgi','var(--text-muted)']};
+  return `<h3 style="font-size:15px;font-weight:700;margin:0 0 10px">${escapeHtml(ev.name)}</h3>
+    <ul style="list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:8px">${ev.lines.map(l=>{ const m = mark[l.tone]||mark.info;
+      return `<li style="display:flex;gap:8px;font-size:13px;line-height:1.5"><span role="img" aria-label="${m[1]}" style="color:${m[2]};font-weight:800;width:12px;flex-shrink:0;text-align:center">${m[0]}</span><span>${escapeHtml(l.note)}</span></li>`; }).join('')}</ul>
+    ${(ev.next||[]).length?`<div class="how-h">Gelecek hafta</div><ul class="how-list">${ev.next.map(x=>`<li>${escapeHtml(x.note)}</li>`).join('')}</ul>`:''}`;
+}
 // ── Ogrenci geri bildirim formu (enerji/uyku/motivasyon/plan uyumu) ──
 function checkinScaleRowHtml(field, label, emojis){
   const val = _checkinFeedback[field];
@@ -11490,6 +11836,8 @@ function setCheckinFeedbackBool(field, val){ _checkinFeedback[field]=val; render
 function renderCheckinFeedbackCard(){
   const el = document.getElementById('checkinFeedbackCard');
   if(el) el.innerHTML = checkinFeedbackCardInnerHtml();
+  const ev = document.getElementById('checkinEvalCard');
+  if(ev) ev.innerHTML = checkinEvalHtml(evaluateCheckin(_checkinData, _checkinFeedback, activeProfile()));
 }
 function renderCheckinModalHtml(d){
   const w = d.workout, n = d.nutrition, wt = d.weight;
@@ -11504,7 +11852,7 @@ function renderCheckinModalHtml(d){
   // koç yanıtı, öğrenci güncelleme gönderince SİLİNMEZ (bkz. saveCheckinRecord).
   const r = _checkinExistingRow;
   const coachResponseHtml = (r && (r.coach_note || r.coach_target)) ? `<div style="background:rgba(232,93,4,.08);border:1px solid rgba(232,93,4,.25);border-radius:14px;padding:16px;margin-bottom:12px">
-      <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--acc);margin-bottom:8px">💬 Koçundan Yanıt</h3>
+      <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--acc);margin-bottom:8px">💬 Koçundan not</h3>
       ${r.coach_note?`<div style="font-size:13px;color:var(--text);margin-bottom:8px;white-space:pre-wrap">${escapeHtml(r.coach_note)}</div>`:''}
       ${r.coach_target?`<div style="font-size:12px;color:var(--text-muted)"><b style="color:var(--text)">🎯 Hedef:</b> ${escapeHtml(r.coach_target)}</div>`:''}
     </div>` : '';
@@ -11558,9 +11906,11 @@ function renderCheckinModalHtml(d){
 
     <div id="checkinAdaptiveCard">${adaptiveSuggestionCardHtml(_checkinAdaptive, true)}</div>
 
-    ${coachResponseHtml}
-
     <div id="checkinFeedbackCard" style="background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:12px">${checkinFeedbackCardInnerHtml()}</div>
+
+    <div id="checkinEvalCard" aria-live="polite" style="background:var(--surface2);border:1px solid var(--acc-border);border-radius:14px;padding:16px;margin-bottom:12px">${checkinEvalHtml(evaluateCheckin(d, _checkinFeedback, activeProfile()))}</div>
+
+    ${coachResponseHtml}
 
     <div style="background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:16px">
       <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:8px">📝 Bu haftayı nasıl değerlendirirsin?</h3>
@@ -11569,7 +11919,7 @@ function renderCheckinModalHtml(d){
 
     <div style="position:fixed;bottom:0;left:0;right:0;max-width:480px;margin:0 auto;display:flex;gap:8px;padding:12px 16px;background:var(--surface);border-top:1px solid var(--border)">
       <button class="btn btn-outline" style="flex:1" onclick="shareCheckinSummary()">Paylaş 📤</button>
-      <button class="btn btn-acc" style="flex:1.4" onclick="saveCheckinFromModal()">${isAdmin()?'Kaydet & Kapat':'Koça Gönder 📨'}</button>
+      <button class="btn btn-acc" style="flex:1.4" onclick="saveCheckinFromModal()">Kaydet</button>
     </div>
   </div>`;
 }
@@ -11639,6 +11989,7 @@ async function saveCheckinFromModal(){
     avgKcal: d.nutrition.avgKcal, targetKcal: d.nutrition.targetKcal,
     avgProtein: d.nutrition.avgProtein, weightChange: d.weight.change,
     note, timestamp: new Date().toISOString(),
+    evaluation: evaluateCheckin(d, _checkinFeedback, p),
   };
   // Admin kendi check-in'ini yaparsa (nadir, kişisel kayıt) koç iş akışına
   // hiç girmez. Diğer TÜM kullanıcılar için bu kaydetme aynı zamanda KOÇA
@@ -11653,10 +12004,11 @@ async function saveCheckinFromModal(){
   dismissCheckinBanner();
   const t=document.createElement('div');
   t.style.cssText='position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid rgba(52,211,153,.3);border-radius:12px;padding:12px 20px;z-index:10000;font-size:13px;color:#34d399';
-  t.textContent = isAdmin() ? 'Check-in kaydedildi! 🎉' : 'Koça gönderildi! 📨';
+  t.textContent = 'Değerlendirmen kaydedildi.';
   document.body.appendChild(t);
   setTimeout(()=>t.remove(),3000);
   renderCheckinCard(p);
+  renderCoachCard('dashboard');
 }
 
 // ── Koç inceleme aksiyonları (admin) ──
@@ -11699,7 +12051,7 @@ function checkinStatusBadgeHtml(status){
 }
 
 // ── KOÇ PANELİ (admin) ──
-// Genel bir coach_student tablosu yok (bkz. COACH_NAME yorumu) - "öğrenci
+// Genel bir coach_student tablosu yok (bkz. ADMIN_EMAIL yorumu) - "öğrenci
 // listesi" basitçe admin'in kendisi dışındaki tüm allProfiles'tır.
 function coachStudentProfiles(){
   return allProfiles.filter(x => x.id !== currentProfile?.id);
@@ -11843,11 +12195,12 @@ async function renderCoachDetailHtml(){
   const FB_EMOJI = ['','😫','😕','😐','🙂','😄'];
   const fbRow = (label, val) => `<div style="display:flex;justify-content:space-between;font-size:12px;padding:5px 0"><span style="color:var(--muted)">${label}</span><span>${val?FB_EMOJI[val]+' '+val+'/5':'—'}</span></div>`;
   const fbBool = (label, val) => `<div style="display:flex;justify-content:space-between;font-size:12px;padding:5px 0"><span style="color:var(--muted)">${label}</span><span>${val===true?'✅ Evet':val===false?'❌ Hayır':'—'}</span></div>`;
-  const reviewCardHtml = row ? `<div style="background:var(--surface2);border:1px solid rgba(232,93,4,.25);border-radius:14px;padding:16px;margin-bottom:12px">
+  const evalCardHtml = row?.data?.evaluation ? `<div style="background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:12px"><div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">Uygulamanın değerlendirmesi</div>${checkinEvalHtml(row.data.evaluation)}</div>` : '';
+  const reviewCardHtml = evalCardHtml + (row ? `<div style="background:var(--surface2);border:1px solid rgba(232,93,4,.25);border-radius:14px;padding:16px;margin-bottom:12px">
       <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--acc);margin-bottom:10px">💬 Koç Yanıtı</h3>
       <textarea id="coachNoteInp" rows="3" placeholder="Değerlendirme, geri bildirim..." style="width:100%;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-size:13px;outline:none;resize:none;box-sizing:border-box;margin-bottom:8px">${escapeHtml(row.coach_note||'')}</textarea>
       <input id="coachTargetInp" type="text" value="${escapeHtml(row.coach_target||'')}" placeholder="🎯 Sonraki hafta hedefi..." style="width:100%;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-size:13px;outline:none;box-sizing:border-box">
-    </div>` : '';
+    </div>` : '');
 
   return `<div style="max-width:600px;margin:0 auto;padding-bottom:${row?'90px':'20px'}">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
@@ -11965,7 +12318,6 @@ async function renderCheckinCard(p){
       <span style="color:${checkinAdherenceColor(workoutPct)}">%${workoutPct} antrenman</span>
       <span style="color:${checkinAdherenceColor(nutriPct)}">%${Math.round(nutriPct)} beslenme</span>
       <span style="color:var(--text-muted);flex-shrink:0">${c.weightChange!=null?(c.weightChange>0?'+':'')+c.weightChange+' kg':'—'}</span>
-      ${!isAdmin() ? checkinStatusBadgeHtml(c.status) : ''}
     </div>`;
   }).join('') : '<div style="font-size:11px;color:var(--muted);text-align:center;padding:10px">Henüz check-in yok</div>';
 
@@ -11978,24 +12330,20 @@ async function renderCheckinCard(p){
     const weekStart = checkinWeekDayStrs(monday)[0];
     const curRow = await loadCurrentWeekCheckinRow(p.id, weekStart);
     const status = curRow?.status || null;
-    coachSectionHtml = `<div style="background:rgba(232,93,4,.06);border:1px solid rgba(232,93,4,.2);border-radius:12px;padding:12px 14px;margin-bottom:12px">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:${status?'6px':'0'}">
-        <span style="font-size:12px;font-weight:700;color:var(--text)">🏋️ Koçun: ${COACH_NAME}</span>
-        ${checkinStatusBadgeHtml(status)}
-      </div>
-      ${!status ? '<div style="font-size:11px;color:var(--muted)">Bu hafta henüz check-in göndermedin.</div>' : ''}
-      ${(curRow && (curRow.coach_note || curRow.coach_target)) ? `
-        ${curRow.coach_note?`<div style="font-size:12px;color:var(--text);margin-top:6px;white-space:pre-wrap">${escapeHtml(curRow.coach_note)}</div>`:''}
-        ${curRow.coach_target?`<div style="font-size:11px;color:var(--text-muted);margin-top:4px"><b style="color:var(--text)">🎯</b> ${escapeHtml(curRow.coach_target)}</div>`:''}
-        ${status==='responded'?`<button class="btn btn-outline btn-sm" style="width:100%;margin-top:8px" onclick="ackCheckinResponse('${curRow.id}')">Gördüm, Tamamla ✓</button>`:''}
-      ` : ''}
+    const box = 'background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:12px';
+    if(curRow?.data?.evaluation) coachSectionHtml = `<div style="${box}">${checkinEvalHtml(curRow.data.evaluation)}</div>`;
+    if(curRow && (curRow.coach_note || curRow.coach_target)) coachSectionHtml += `<div style="${box}">
+      <div style="font-size:13px;font-weight:700">Koçundan not</div>
+      ${curRow.coach_note?`<div style="font-size:13px;margin-top:6px;white-space:pre-wrap;line-height:1.5">${escapeHtml(curRow.coach_note)}</div>`:''}
+      ${curRow.coach_target?`<div style="font-size:13px;color:var(--text-sub);margin-top:4px"><b>Hedef:</b> ${escapeHtml(curRow.coach_target)}</div>`:''}
+      ${status==='responded'?`<button class="btn btn-outline btn-sm" style="width:100%;margin-top:8px" onclick="ackCheckinResponse('${curRow.id}')">Okudum</button>`:''}
     </div>`;
   }
 
   el.innerHTML = `<div class="prof-section">
     <h3>📋 Haftalık Check-in</h3>
     ${coachSectionHtml}
-    <button class="btn btn-acc btn-sm" style="width:100%;margin-bottom:10px" onclick="openCheckinModal()">${isAdmin()?'Check-in Yap':'Haftalık Check-in Gönder'}</button>
+    <button class="btn btn-acc btn-sm" style="width:100%;margin-bottom:10px" onclick="openCheckinModal()">Haftamı değerlendir</button>
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
       <label style="font-size:11px;color:var(--muted);flex-shrink:0">Check-in Günü</label>
       <select onchange="setCheckinDay(this.value)" style="flex:1;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:6px 8px;color:var(--text);font-size:12px">${dayOptionsHtml}</select>
@@ -12965,159 +13313,266 @@ const ONBOARD_ATHLETIC_OPTIONS = [
 // hatasi TUM profil kaydini basarisiz kilardi (exercise_name/'ts' alanlarinda
 // yasanan hatayla ayni sinif) - bu kolonlari cikarip bir kez daha deniyoruz.
 const ONBOARD_NEW_COLUMNS = ['exercise_frequency','body_fat_range','weight_trend','weight_history','athletic_level','body_fat_pct'];
+// scripts/profil-antrenman-tercihleri.sql çalıştırılana kadar bu alanlar cihazda saklanır.
+const PROFILE_PREF_COLUMNS = ['training_days','equipment','injuries','health_flags'];
+const profilePrefKey = id => 'lockin_profile_prefs_'+id;
 async function updateProfileSafe(id, fields){
-  let {error} = await sb.from('profiles').update(fields).eq('id', id);
-  if(error && /column/i.test(error.message||'')){
-    const stripped = {...fields};
-    ONBOARD_NEW_COLUMNS.forEach(c=>{ delete stripped[c]; });
-    ({error} = await sb.from('profiles').update(stripped).eq('id', id));
+  let rest = {...fields}, dropped = {}, error = null;
+  for(let i=0;i<12;i++){
+    if(!Object.keys(rest).length) break;
+    ({error} = await sb.from('profiles').update(rest).eq('id', id));
+    if(!error || !/column/i.test(error.message||'')) break;
+    const named = Object.keys(rest).filter(k=>(error.message||'').includes(`'${k}'`));
+    const out = named.length ? named : Object.keys(rest).filter(k=>ONBOARD_NEW_COLUMNS.includes(k)||PROFILE_PREF_COLUMNS.includes(k));
+    if(!out.length) break;
+    out.forEach(k=>{ dropped[k] = rest[k]; delete rest[k]; });
+    error = null;
   }
+  const prefs = Object.fromEntries(Object.entries(dropped).filter(([k])=>PROFILE_PREF_COLUMNS.includes(k)));
+  if(Object.keys(prefs).length) try{ localStorage.setItem(profilePrefKey(id), JSON.stringify({...JSON.parse(localStorage.getItem(profilePrefKey(id))||'{}'), ...prefs})); }catch(e){ console.error('Tercihler cihaza yazılamadı:', e); }
   return {error};
 }
+function hydrateProfile(p){
+  if(!p) return p;
+  let local = {};
+  try{ local = JSON.parse(localStorage.getItem(profilePrefKey(p.id))||'{}') || {}; }catch(e){}
+  PROFILE_PREF_COLUMNS.forEach(k=>{ if(p[k]===undefined && local[k]!==undefined) p[k] = local[k]; });
+  if(p.training_days) p.trainingDays = String(p.training_days);
+  if(!p.mainGoal && GOALS.some(g=>g.id===p.goal)) p.mainGoal = p.goal;
+  return p;
+}
 
+// ── BAŞLANGIÇ AKIŞI ──
+// Beş kısa adım, sonunda hazır program ve kalori hedefi. Aynı ekran sonradan
+// profilden de açılır (ekipman, sakatlık ya da gün sayısı değişince).
+const ONBOARD_EQUIPMENT_OPTIONS = [
+  {id:'salon', label:'Spor salonu', sub:'Makine, kablo, serbest ağırlık'},
+  {id:'bar', label:'Barbell', sub:'Bar, plaka ve rack'},
+  {id:'db', label:'Dumbbell'},
+  {id:'sehpa', label:'Sehpa'},
+  {id:'barfiks', label:'Barfiks barı'},
+  {id:'yok', label:'Ekipmanım yok', sub:'Vücut ağırlığı'},
+];
+const ONBOARD_INJURY_OPTIONS = [
+  {id:'omuz', label:'Omuz'},{id:'bel', label:'Bel'},{id:'diz', label:'Diz'},
+  {id:'dirsek', label:'Dirsek / bilek'},{id:'kalca', label:'Kalça'},{id:'boyun', label:'Boyun'},
+];
+const ONBOARD_STEPS = ['goal','body','training','equipment','health','result'];
 let _onboardState = null;
 
 function isOnboardingNeeded(p){
   return !!p && !(p.gender && p.age && p.height && p.weight);
 }
-
 function maybeShowOnboarding(){
-  if(!isOnboardingNeeded(currentProfile)) return;
-  _onboardState = {
-    gender: currentProfile.gender || '',
-    age: currentProfile.age || '',
-    height: currentProfile.height || '',
-    weight: currentProfile.weight || '',
-    activity: currentProfile.activity || '',
-    level: currentProfile.level || '',
-    exercise_frequency: currentProfile.exercise_frequency || '',
-    body_fat_range: currentProfile.body_fat_range || '',
-    weight_trend: currentProfile.weight_trend || '',
-    weight_history: currentProfile.weight_history || '',
-    athletic_level: currentProfile.athletic_level || '',
-  };
-  renderOnboardingModal();
+  if(isOnboardingNeeded(currentProfile)) startOnboarding();
 }
-function onboardSetField(field, val){
-  if(!_onboardState) return;
-  _onboardState[field] = val;
+function startOnboarding(step){
+  const p = activeProfile();
+  if(!p || !canEdit()) return;
+  _onboardState = {
+    step: ONBOARD_STEPS.includes(step) ? step : 'goal', errors: {},
+    goal: p.mainGoal || '', gender: p.gender || '', age: p.age || '', height: p.height || '', weight: p.weight || '',
+    target_weight: p.target_weight || '', level: p.level || '', training_days: parseInt(p.training_days) || '',
+    equipment: [...(p.equipment||[])], injuries: [...(p.injuries||[])],
+    // null: henüz cevaplanmadı. Boş liste: "hiçbiri" seçildi.
+    health_flags: Array.isArray(p.health_flags) ? [...p.health_flags] : null,
+  };
   renderOnboardingModal();
 }
 function closeOnboardingModal(){
   document.getElementById('onboardModal')?.remove();
   _onboardState = null;
 }
-function onboardOptionGrid(options, selectedId, field, cols){
-  cols = cols || 2;
-  return `<div style="display:grid;grid-template-columns:repeat(${cols},1fr);gap:8px">
-    ${options.map(o=>`<button class="goal-btn${selectedId===o.id?' active':''}" onclick="onboardSetField('${field}','${o.id}')">
+function onboardErrors(step, s){
+  const e = {}, between = (v,a,b) => typeof v==='number' && v>=a && v<=b;
+  if(step==='goal' && !s.goal) e.goal = 'Bir hedef seç.';
+  if(step==='body'){
+    if(!s.gender) e.gender = 'Birini seç. Kalori hesabı buna göre değişiyor.';
+    if(!between(s.age,13,100)) e.age = '13 ile 100 arasında bir yaş gir.';
+    if(!between(s.height,120,230)) e.height = '120 ile 230 cm arasında gir.';
+    if(!between(s.weight,30,300)) e.weight = '30 ile 300 kg arasında gir.';
+    if(s.goal==='weight_loss' && !between(s.target_weight,30,300)) e.target_weight = 'Hedef kilonu gir.';
+    else if(s.target_weight && !between(s.target_weight,30,300)) e.target_weight = '30 ile 300 kg arasında gir.';
+    else if(s.goal==='weight_loss' && !e.weight && s.target_weight>=s.weight) e.target_weight = 'Kilo vermek için hedefin şu anki kilondan düşük olmalı.';
+  }
+  if(step==='training'){
+    if(!s.level) e.level = 'Deneyimini seç.';
+    if(!between(s.training_days,2,6)) e.training_days = 'Haftada kaç gün gelebileceğini seç.';
+  }
+  if(step==='equipment' && !s.equipment.length) e.equipment = 'En az birini seç.';
+  if(step==='health' && !s.health_flags) e.health_flags = 'Birini seç.';
+  return e;
+}
+// Seçimlerden program ve kalori hedefini üretir; kaydetmez.
+function onboardPlan(s){
+  const p = {age:s.age, height:s.height, weight:s.weight, gender:s.gender, health_flags:s.health_flags||[]};
+  const row = name => EXERCISE_DB.find(e=>normalizeExName(e.name)===normalizeExName(name));
+  const program = ProgramBuilder.olustur({goal:s.goal, level:s.level, trainingDays:s.training_days, equipment:s.equipment, injuries:s.injuries, health_flags:p.health_flags, age:s.age}, name=>row(name)?.muscle||'');
+  program.forEach(d=>d.exercises.forEach(e=>{ e.tip = row(e.name)?.tip || null; }));
+  const flagged = p.health_flags.length>0 || s.age<18, bmi = bmiOf(s.weight, s.height);
+  let targetWeight = s.target_weight || s.weight;
+  if(s.goal==='muscle_gain' && !(s.target_weight>s.weight)) targetWeight = Math.round(s.weight*1.04);
+  if(s.goal!=='weight_loss' && s.goal!=='muscle_gain' && !s.target_weight) targetWeight = s.weight;
+  if(p.health_flags.includes('pregnancy') && targetWeight>s.weight) targetWeight = s.weight;
+  const choices = {
+    targetWeight, goalRateId: targetWeight>s.weight ? 'slow' : 'standard', dietTypeId:'balanced', calorieFloorId:'standard',
+    trainingTypeId: s.training_days<=3 ? 'light' : 'lifting', proteinPrefId: flagged || bmi>=30 ? 'low' : 'moderate',
+  };
+  const result = computeNutritionProgram(p, choices);
+  return {program, nutrition: result && {...choices, ...result}, block: deficitBlock(p, targetWeight)};
+}
+function onboardSet(field, val){
+  if(!_onboardState) return;
+  _onboardState[field] = val;
+  delete _onboardState.errors[field];
+  renderOnboardingModal(true);
+}
+function onboardNum(field, el){
+  const v = parseFloat(String(el.value).replace(',','.'));
+  _onboardState[field] = isNaN(v) ? '' : field==='age' ? Math.round(v) : v;
+}
+function onboardToggle(field, id){
+  const s = _onboardState; if(!s) return;
+  let list = [...(s[field]||[])];
+  if(list.includes(id)) list = list.filter(x=>x!==id);
+  else if(field==='equipment' && (id==='salon' || id==='yok')) list = [id];
+  else list = [...list.filter(x=>field!=='equipment' || (x!=='salon' && x!=='yok')), id];
+  onboardSet(field, field==='health_flags' && !list.length ? null : list);
+}
+function onboardNext(){
+  const s = _onboardState; if(!s) return;
+  s.errors = onboardErrors(s.step, s);
+  if(!Object.keys(s.errors).length) s.step = ONBOARD_STEPS[ONBOARD_STEPS.indexOf(s.step)+1] || s.step;
+  renderOnboardingModal();
+  document.querySelector('#onboardModal .ob-err')?.focus();
+}
+function onboardBack(){
+  const s = _onboardState; if(!s) return;
+  s.errors = {};
+  s.step = ONBOARD_STEPS[Math.max(0, ONBOARD_STEPS.indexOf(s.step)-1)];
+  renderOnboardingModal();
+}
+function onboardOptionGrid(options, isOn, onclick, cols){
+  return `<div style="display:grid;grid-template-columns:repeat(${cols||2},1fr);gap:8px">
+    ${options.map(o=>`<button class="goal-btn${isOn(o.id)?' active':''}" aria-pressed="${isOn(o.id)}" style="font-size:14px;min-height:56px" onclick="${onclick(o.id)}">
       <div style="font-weight:700">${o.label}</div>
-      ${o.sub?`<div style="font-size:10px;opacity:.7">${o.sub}</div>`:''}
+      ${o.sub?`<div style="font-size:12px;opacity:.85;margin-top:2px">${o.sub}</div>`:''}
     </button>`).join('')}
   </div>`;
 }
-function renderOnboardingModal(){
-  if(!_onboardState) return;
+function emptyStateHtml(text, btn, run){
+  return `<div class="empty-state">${text}<br><button class="btn btn-acc btn-sm" style="margin-top:12px;font-style:normal" onclick="${run}">${btn}</button></div>`;
+}
+function programHasExercises(prog){
+  return (prog||[]).some(d=>d && d.type!=='rest' && ((d.exercises||[]).length || d.amrap?.exercises?.length || d.hiit?.rounds));
+}
+function onboardStepHtml(s){
+  const err = f => s.errors[f] ? `<div role="alert" style="font-size:12px;color:var(--danger);margin-top:6px">${s.errors[f]}</div>` : '';
+  const h = (t,sub) => `<h2 style="font-size:24px;font-weight:700;letter-spacing:-.02em;margin:0 0 6px">${t}</h2>${sub?`<p style="font-size:14px;line-height:1.5;color:var(--text-sub);margin:0 0 18px">${sub}</p>`:''}`;
+  const lbl = t => `<div style="font-size:13px;font-weight:600;margin:18px 0 8px">${t}</div>`;
+  const pick = f => id => `onboardSet('${f}','${id}')`, multi = f => id => `onboardToggle('${f}','${id}')`;
+  const num = (f,label,ph) => `<div class="prof-field"><label for="ob_${f}">${label}</label>
+    <input class="prof-input${s.errors[f]?' ob-err':''}" id="ob_${f}" inputmode="decimal" value="${s[f]}" placeholder="${ph}" oninput="onboardNum('${f}',this)">${err(f)}</div>`;
+  if(s.step==='goal') return h('Hedefin ne?','Programın ve kalori hedefin buna göre hazırlanacak.')
+    + onboardOptionGrid(GOALS.map(g=>({id:g.id,label:g.label.replace(/^\S+\s/,''),sub:g.desc})), id=>s.goal===id, pick('goal')) + err('goal');
+  if(s.step==='body') return h('Seni tanıyalım','Kalori hesabı için gerekli.')
+    + onboardOptionGrid([{id:'female',label:'Kadın'},{id:'male',label:'Erkek'}], id=>s.gender===id, pick('gender')) + err('gender')
+    + `<div class="prof-row" style="margin-top:16px">${num('age','Yaş','25')}${num('height','Boy (cm)','170')}</div>
+       <div class="prof-row">${num('weight','Kilo (kg)','70')}${num('target_weight','Hedef kilo'+(s.goal==='weight_loss'?' (kg)':' (isteğe bağlı)'),'65')}</div>`;
+  if(s.step==='training') return h('Antrenman düzenin')
+    + lbl('Deneyimin') + onboardOptionGrid(ONBOARD_LEVEL_OPTIONS, id=>s.level===id, pick('level')) + err('level')
+    + lbl('Haftada kaç gün gelebilirsin?') + onboardOptionGrid([2,3,4,5,6].map(n=>({id:n,label:String(n)})), id=>s.training_days===id, id=>`onboardSet('training_days',${id})`, 5) + err('training_days')
+    + '<p class="ob-note">Emin değilsen az gün seç. Düzenli gidilen 3 gün, yarım kalan 5 günden iyidir.</p>';
+  if(s.step==='equipment') return h('Nerede, neyle çalışacaksın?','Birden fazla seçebilirsin. Yalnız bunlarla yapılan hareketler gelir.')
+    + onboardOptionGrid(ONBOARD_EQUIPMENT_OPTIONS, id=>s.equipment.includes(id), multi('equipment')) + err('equipment');
+  if(s.step==='health'){
+    const flags = [...(s.gender==='male'?[]:[{id:'pregnancy',label:'Hamileyim ya da emziriyorum'}]), {id:'medical',label:'Doktor takibinde bir rahatsızlığım var',sub:'Kalp, tansiyon, diyabet, yeme bozukluğu, yeni ameliyat gibi'}];
+    return h('Sağlık','Bu bilgiyi yalnız sen ve koçun görür.')
+      + lbl('Ağrıyan ya da sakat bir yerin var mı?') + onboardOptionGrid(ONBOARD_INJURY_OPTIONS, id=>s.injuries.includes(id), multi('injuries'), 3)
+      + '<p class="ob-note">Seçtiğin bölgeyi zorlayan hareketler programa girmez. Yoksa boş bırak.</p>'
+      + lbl('Bunlardan biri geçerli mi?') + onboardOptionGrid(flags, id=>!!s.health_flags?.includes(id), multi('health_flags'), 1)
+      + `<div style="margin-top:8px">${onboardOptionGrid([{id:'none',label:'Hiçbiri'}], ()=>!!s.health_flags && !s.health_flags.length, ()=>"onboardSet('health_flags',[])", 1)}</div>` + err('health_flags');
+  }
+  const plan = onboardPlan(s), n = plan.nutrition, days = plan.program.filter(d=>d.type!=='rest');
+  const todayDi = (new Date().getDay()+6)%7, first = days.find(d=>CUSTOM_SPLIT_WEEK_DAYS.indexOf(d.day)>=todayDi) || days[0];
+  const advice = s.health_flags?.length ? 'Antrenmana başlamadan önce doktorundan onay al. Program bu yüzden hafif tutuldu.' : s.age<18 ? 'Antrenmana bir ebeveyninin ya da eğitmenin bilgisiyle başla.' : '';
+  return h('Planın hazır', `İlk antrenmanın ${first.day===CUSTOM_SPLIT_WEEK_DAYS[todayDi]?'bugün':first.day}: ${escapeHtml(first.name)}.`)
+    + (n?`<div class="prof-section"><h3>Günlük hedefin</h3><div style="font-size:26px;font-weight:700">${n.kcal} kcal</div>
+      <div style="font-size:14px;color:var(--text-sub);margin-top:4px">${n.protein} g protein, ${n.carb} g karbonhidrat, ${n.fat} g yağ</div>
+      ${plan.block?deficitNoteHtml(plan.block):''}</div>`:'')
+    + (advice?`<p class="ob-note"><b>${advice}</b></p>`:'')
+    + `<div class="prof-section" style="margin-top:14px"><h3>Haftalık programın</h3>
+      ${days.map(d=>`<details style="border-top:1px solid var(--border)"><summary style="min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;font-size:14px"><b>${d.day}</b><span style="color:var(--text-sub)">${escapeHtml(d.name)}, ${d.exercises.length} hareket</span></summary>
+        <ul class="how-list" style="padding-bottom:12px">${d.exercises.map(e=>`<li>${escapeHtml(e.name)} <span style="color:var(--text-muted)">${e.sets} × ${e.reps}</span></li>`).join('')}</ul></details>`).join('')}</div>
+      <p class="ob-note">Ağırlığı nasıl seçeceksin: son 2-3 tekrar zorlasın ama hareketin bozulmasın. Bütün setlerde üst tekrar sayısına ulaşınca bir sonraki antrenmanda biraz artır.</p>`;
+}
+function renderOnboardingModal(keepScroll){
   const s = _onboardState;
-  const p = currentProfile;
-  const scrollY = document.getElementById('onboardModal')?.scrollTop || 0;
-  document.getElementById('onboardModal')?.remove();
+  if(!s) return;
+  const old = document.getElementById('onboardModal'), scrollY = keepScroll && old ? old.scrollTop : 0;
+  old?.remove();
+  const i = ONBOARD_STEPS.indexOf(s.step), result = s.step==='result', p = activeProfile();
+  const hasOwn = result && programHasExercises(programs[p?.id]);
   const modal = document.createElement('div');
   modal.id = 'onboardModal';
-  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:9500;display:flex;align-items:flex-start;justify-content:center;padding:0;overflow-y:auto';
-  const bodyFatGrid = `<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px">
-    ${ONBOARD_BODY_FAT_OPTIONS.map(v=>`<button class="goal-btn${s.body_fat_range===v?' active':''}" style="padding:8px 4px;font-size:10px" onclick="onboardSetField('body_fat_range','${v}')">${v==='bilmiyorum'?'Bilmiyorum':'%'+v}</button>`).join('')}
-  </div>`;
-  modal.innerHTML = `<div style="background:var(--bg);width:100%;max-width:480px;min-height:100%;padding:28px 18px 110px">
-    <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:4px">
-      <div>
-        <div style="font-family:'Inter',sans-serif;font-weight:700;font-size:24px;letter-spacing:-.3px;color:var(--acc)">LockIn'e Hoş Geldin${p?.name?', '+escapeHtml(p.name):''}!</div>
-        <div style="font-size:12px;color:var(--text-muted);margin-top:4px;line-height:1.5">Sana özel antrenman ve beslenme deneyimini oluşturmak için birkaç bilgiye ihtiyacımız var.</div>
-      </div>
-      <button onclick="closeOnboardingModal()" style="background:none;border:none;color:var(--text-muted);font-size:20px;cursor:pointer;flex-shrink:0;padding:4px">✕</button>
+  modal.setAttribute('role','dialog'); modal.setAttribute('aria-modal','true'); modal.setAttribute('aria-label','Başlangıç bilgileri');
+  modal.style.cssText = 'position:fixed;inset:0;background:var(--bg);z-index:9500;overflow-y:auto';
+  modal.innerHTML = `<div style="max-width:480px;margin:0 auto;padding:calc(12px + env(safe-area-inset-top)) 18px 170px">
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px">
+      <button onclick="onboardBack()" aria-label="Geri" style="visibility:${i?'visible':'hidden'};background:none;border:none;color:var(--text);font-size:22px;min-width:44px;min-height:44px;cursor:pointer">←</button>
+      <div role="progressbar" aria-valuemin="1" aria-valuemax="${ONBOARD_STEPS.length}" aria-valuenow="${i+1}" style="flex:1;height:4px;border-radius:2px;background:var(--surface3)"><div style="height:100%;border-radius:2px;background:var(--acc);width:${Math.round((i+1)/ONBOARD_STEPS.length*100)}%"></div></div>
+      <button onclick="closeOnboardingModal()" aria-label="Kapat" style="background:none;border:none;color:var(--text-muted);font-size:20px;min-width:44px;min-height:44px;cursor:pointer">✕</button>
     </div>
-
-    <div class="prof-section" style="margin-top:18px">
-      <h3>👤 Temel Bilgiler <span style="color:var(--acc2)">*</span></h3>
-      ${onboardOptionGrid([{id:'female',label:'Kadın'},{id:'male',label:'Erkek'}], s.gender, 'gender', 2)}
-      <div class="prof-row" style="margin-top:10px">
-        <div class="prof-field"><label>Yaş</label>
-          <input class="prof-input" type="number" value="${s.age}" placeholder="25" oninput="_onboardState.age=parseInt(this.value)||''"></div>
-        <div class="prof-field"><label>Boy (cm)</label>
-          <input class="prof-input" type="number" value="${s.height}" placeholder="170" oninput="_onboardState.height=parseFloat(this.value)||''"></div>
-      </div>
-      <div class="prof-field"><label>Kilo (kg)</label>
-        <input class="prof-input" type="number" step="0.1" value="${s.weight}" placeholder="70" oninput="_onboardState.weight=parseFloat(this.value)||''"></div>
-    </div>
-
-    <div class="prof-section" style="margin-top:14px">
-      <h3>🏃 Aktivite Seviyesi</h3>
-      ${onboardOptionGrid(ONBOARD_ACTIVITY_OPTIONS, s.activity, 'activity', 2)}
-    </div>
-
-    <div class="prof-section" style="margin-top:14px">
-      <h3>🏋️ Antrenman Deneyimi</h3>
-      ${onboardOptionGrid(ONBOARD_LEVEL_OPTIONS, s.level, 'level', 2)}
-    </div>
-
-    <div class="prof-section" style="margin-top:14px">
-      <h3>📅 Ne Sıklıkla Egzersiz Yapıyorsun?</h3>
-      ${onboardOptionGrid(ONBOARD_EXERCISE_FREQ_OPTIONS, s.exercise_frequency, 'exercise_frequency', 2)}
-    </div>
-
-    <div class="prof-section" style="margin-top:14px">
-      <h3>📊 Vücut Yağ Oranın Yaklaşık Kaç?</h3>
-      ${bodyFatGrid}
-    </div>
-
-    <div class="prof-section" style="margin-top:14px">
-      <h3>⚖️ Kilon Son Zamanlarda Nasıl Değişiyor?</h3>
-      ${onboardOptionGrid(ONBOARD_WEIGHT_TREND_OPTIONS, s.weight_trend, 'weight_trend', 2)}
-    </div>
-
-    <div class="prof-section" style="margin-top:14px">
-      <h3>📈 Şu Anki Kilondan Belirgin Derecede Fazla Tarttığın Oldu mu?</h3>
-      ${onboardOptionGrid(ONBOARD_WEIGHT_HISTORY_OPTIONS, s.weight_history, 'weight_history', 3)}
-    </div>
-
-    <div class="prof-section" style="margin-top:14px">
-      <h3>🏆 Sportif Düzeyini En İyi Hangisi Anlatır?</h3>
-      ${onboardOptionGrid(ONBOARD_ATHLETIC_OPTIONS, s.athletic_level, 'athletic_level', 1)}
-    </div>
-
-    <div style="position:fixed;left:0;right:0;bottom:0;max-width:480px;margin:0 auto;padding:14px 18px;background:var(--bg);border-top:1px solid var(--border)">
-      <button class="btn btn-acc" style="width:100%" onclick="finishOnboarding()">Kaydet ve Başla</button>
-      <button onclick="closeOnboardingModal()" style="display:block;width:100%;text-align:center;background:none;border:none;color:var(--text-muted);font-size:11px;margin-top:8px;cursor:pointer">Şimdilik geç</button>
-    </div>
+    ${onboardStepHtml(s)}
+    <div style="position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--border)"><div style="max-width:480px;margin:0 auto;padding:12px 18px calc(14px + env(safe-area-inset-bottom))">
+      ${result ? `<button class="btn btn-acc ob-save" style="width:100%" onclick="finishOnboarding(true)">${hasOwn?'Bu programa geç':'Programımı başlat'}</button>
+        ${hasOwn?'<button class="btn btn-outline ob-save" style="width:100%;margin-top:8px" onclick="finishOnboarding(false)">Kendi programım kalsın, bilgilerimi kaydet</button>':''}`
+      : '<button class="btn btn-acc" style="width:100%" onclick="onboardNext()">Devam</button>'}
+    </div></div>
   </div>`;
   document.body.appendChild(modal);
   modal.scrollTop = scrollY;
 }
-async function finishOnboarding(){
-  const s = _onboardState;
-  if(!s) return;
-  if(!s.gender || !s.age || !s.height || !s.weight){
-    alert('Devam etmek için cinsiyet, yaş, boy ve kilo bilgilerini doldur.');
-    return;
+let _onboardSaving = false;
+async function finishOnboarding(useProgram){
+  const s = _onboardState, p = activeProfile();
+  if(!s || !p || _onboardSaving) return;
+  if(isOffline()){ showErrorToast('Kaydetmek için bağlantı gerekiyor. Bilgilerin bu ekranda duruyor.'); return; }
+  if(useProgram && programHasExercises(programs[p.id]) && !confirm('Şu anki programının yerine bu program gelecek. Antrenman geçmişin ve rekorların silinmez. Devam edilsin mi?')) return;
+  _onboardSaving = true;
+  document.querySelectorAll('#onboardModal .ob-save').forEach(b=>{ b.disabled = true; });
+  try{
+    const plan = onboardPlan(s);
+    const fields = {
+      goal:s.goal, mainGoal:s.goal, gender:s.gender, age:s.age, height:s.height, weight:s.weight, target_weight:s.target_weight||null,
+      level:s.level, activity: p.activity || (s.training_days<=3?'light':s.training_days<=5?'moderate':'active'),
+      training_days:s.training_days, equipment:s.equipment, injuries:s.injuries, health_flags:s.health_flags||[],
+    };
+    if(plan.nutrition) fields.nutrition_program = {...plan.nutrition, createdAt:new Date().toISOString()};
+    const {error} = await updateProfileSafe(p.id, fields);
+    if(error){ showErrorToast('Bilgilerin kaydedilemedi. Tekrar dene.'); console.error('finishOnboarding:', error); return; }
+    if(useProgram){
+      await flushPendingSetSaves();
+      if(!(await readyForStructuralEdit()) || !(await replaceProgram(p.id, plan.program))) return;
+      const todayDi = (new Date().getDay()+6)%7;
+      for(let di=todayDi;di<7;di++) if(getDayOverride(di)) await deleteDayOverride(localDateStr(dateForDayIndex(di)));
+    }
+    Object.assign(p, fields);
+    hydrateProfile(p);
+    const idx = allProfiles.findIndex(x=>x.id===p.id);
+    if(idx>=0) allProfiles[idx] = {...allProfiles[idx], ...fields};
+    await saveWeightLog(p.id, s.weight, localDateStr());
+    if(plan.nutrition){
+      const nd = await loadNutrition(p.id, todayStr());
+      if(!nd._loadFailed){ nd.targets = {kcal:plan.nutrition.kcal, protein:plan.nutrition.protein, carb:plan.nutrition.carb, fat:plan.nutrition.fat}; saveNutrition(p.id, todayStr()); }
+    }
+    closeOnboardingModal();
+    await renderAll();
+    showScreen('dashboard', navBtnFor('dashboard'));
+  } finally {
+    _onboardSaving = false;
+    document.querySelectorAll('#onboardModal .ob-save').forEach(b=>{ b.disabled = false; });
   }
-  const p = currentProfile;
-  if(!p) return;
-  Object.assign(p, s);
-  const {error} = await updateProfileSafe(p.id, {
-    gender: s.gender, age: s.age, height: s.height, weight: s.weight,
-    activity: s.activity || null, level: s.level || null,
-    exercise_frequency: s.exercise_frequency || null,
-    body_fat_range: s.body_fat_range || null,
-    weight_trend: s.weight_trend || null,
-    weight_history: s.weight_history || null,
-    athletic_level: s.athletic_level || null,
-  });
-  if(error){ alert('Kaydedilemedi: '+error.message); return; }
-  if(s.weight) await saveWeightLog(p.id, s.weight, localDateStr());
-  const idx = allProfiles.findIndex(x=>x.id===p.id);
-  if(idx>=0) allProfiles[idx] = {...allProfiles[idx], ...s};
-  closeOnboardingModal();
-  renderAll();
 }
 
 // Vücut yağ oranı (%) + kilodan yağsız kütleyi hesaplar. Geçersiz/eksik
@@ -13182,11 +13637,16 @@ function renderProfileEditCard(p){
     </div>
     <div class="prof-field"><label>Haftada Kaç Gün Antrenman?</label>
       <select class="prof-input" id="pf_days" onchange="updateTrainingDays(this.value)">
+        <option value="2" ${(p.trainingDays||'4')==='2'?'selected':''}>2 gün</option>
         <option value="3" ${(p.trainingDays||'4')==='3'?'selected':''}>3 gün</option>
         <option value="4" ${(p.trainingDays||'4')==='4'?'selected':''}>4 gün</option>
         <option value="5" ${(p.trainingDays||'4')==='5'?'selected':''}>5 gün</option>
         <option value="6" ${(p.trainingDays||'4')==='6'?'selected':''}>6 gün</option>
       </select>
+    </div>
+    <div class="prof-field"><label>Ekipman, sakatlık ve sağlık</label>
+      <div style="font-size:13px;line-height:1.5;color:var(--text-sub);margin-bottom:8px">${escapeHtml(profilePrefsText(p))}</div>
+      <button class="btn btn-outline" style="width:100%" onclick="closeProfModal?.();startOnboarding('training')">Bilgilerimi ve programımı güncelle</button>
     </div>
   </div>
   <div class="prof-section" style="margin-top:14px">
@@ -13229,6 +13689,12 @@ function renderProfileEditCard(p){
   renderLeanMassPreview();
 }
 
+function profilePrefsText(p){
+  const names = (opts, ids) => (ids||[]).map(id=>opts.find(o=>o.id===id)?.label).filter(Boolean).join(', ');
+  const eq = names(ONBOARD_EQUIPMENT_OPTIONS, p.equipment), inj = names(ONBOARD_INJURY_OPTIONS, p.injuries);
+  const health = [(p.health_flags||[]).includes('pregnancy')?'hamilelik/emzirme':'', (p.health_flags||[]).includes('medical')?'doktor takibi':''].filter(Boolean).join(', ');
+  return eq ? `${eq}. Sakatlık: ${inj||'yok'}.${health?` Sağlık: ${health}.`:''}` : 'Henüz girilmedi.';
+}
 function updateTrainingDays(val){
   const p = activeProfile();
   if(!p) return;
@@ -13311,6 +13777,12 @@ function renderAutoProgCard(p){
     return;
   }
   const days = parseInt(p.trainingDays)||4;
+  if(days<3){
+    el.innerHTML = `<div class="prof-section"><h3>🏋️ Haftada ${days} gün</h3>
+      <p class="ob-note" style="margin:0 0 12px">İki gün için en verimlisi tüm vücut programı.</p>
+      <button class="btn btn-acc" style="width:100%" onclick="startOnboarding('equipment')">Programımı hazırla</button></div>`;
+    return;
+  }
   const options = SPLIT_LIBRARY[days] || SPLIT_LIBRARY[4];
   if(!p.splitType || !options.find(o=>o.id===p.splitType)){
     el.innerHTML = `<div class="prof-section">
@@ -13627,15 +14099,12 @@ async function saveProfileAll(){
   const bfPctRaw = document.getElementById('pf_bodyfatpct')?.value;
   p.body_fat_pct = (bfPctRaw===''||bfPctRaw==null) ? null : Math.min(50, Math.max(0, parseFloat(bfPctRaw)||0));
   // Save all to Supabase
-  // trainingDays profiles tablosunda kolon olarak yok (sadece sihirbaz/program
-  // onerisi sirasinda bellekte kullanilan gecici bir alan) - DB'ye yazmaya
-  // calismak "Could not find the 'trainingDays' column" hatasiyla TUM profil
-  // kaydini basarisiz kiliyordu (admin/RLS ile ilgisi yoktu).
   const {error: profErr} = await updateProfileSafe(p.id, {
     name: p.name,
     weight: p.weight,
     target_weight: p.target_weight,
     goal: p.mainGoal||p.goal,
+    training_days: parseInt(p.trainingDays)||null,
     age: p.age,
     height: p.height,
     gender: p.gender,

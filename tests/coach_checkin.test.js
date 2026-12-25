@@ -309,6 +309,7 @@ console.log('== saveCheckinFromModal: status/requested_at SADECE öğrenci için
     const parts = [
       'const _checkinData = {weekStart:"2024-01-15", workout:{days:3,targetDays:3}, nutrition:{avgKcal:2000,targetKcal:2000,avgProtein:150}, weight:{change:0.2}};',
       'let _checkinFeedback = {energy:4, sleep:3};',
+      'const evaluateCheckin = () => ({name:"x", lines:[], next:[]}), renderCoachCard = () => {};',
       extractFunction('saveCheckinFromModal'),
     ].join('\n');
     const elements = { checkinNoteInp: { value: 'haftalık not' } };
