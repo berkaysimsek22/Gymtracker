@@ -7940,6 +7940,18 @@ function loadSavedSplitsLocal(){
 function saveSavedSplitsLocal(list){
   try{ localStorage.setItem('savedSplits', JSON.stringify(list)); }catch(e){ console.error('savedSplits kaydedilemedi:', e); }
 }
+const _splitUploads = new Set();
+async function uploadLocalSplits(userId, list){
+  for(const entry of list){
+    if(_splitUploads.has(entry.id)) continue;
+    const localId = entry.id;
+    _splitUploads.add(localId);
+    const {data, error} = await sb.from('saved_splits').insert({user_id:userId, name:entry.name, schedule:entry.schedule}).select().single();
+    if(error){ _splitUploads.delete(localId); throw error; }
+    const now = savedSplits.find(s=>s.id===localId);
+    if(now){ now.id = data.id; saveSavedSplitsLocal(savedSplits); }
+  }
+}
 async function loadSavedSplits(userId){
   savedSplits = loadSavedSplitsLocal();
   if(!userId) return;
@@ -7947,8 +7959,11 @@ async function loadSavedSplits(userId){
     const {data, error} = await sb.from('saved_splits').select('*').eq('user_id', userId).order('created_at', {ascending:false});
     if(error) throw error;
     if(data){
-      savedSplits = data.map(r=>({id:r.id, name:r.name, createdAt:r.created_at, schedule:cleanJson(r.schedule)}));
+      // Yalnız bu cihazda duran split'ler (sunucuya hiç yazılamamış) silinmez, yüklenir.
+      const onlyHere = savedSplits.filter(s=>String(s.id).startsWith('local_'));
+      savedSplits = [...onlyHere, ...data.map(r=>({id:r.id, name:r.name, createdAt:r.created_at, schedule:cleanJson(r.schedule)}))];
       saveSavedSplitsLocal(savedSplits);
+      if(userId===currentUser?.id) await uploadLocalSplits(userId, onlyHere);
     }
   }catch(e){ console.error('saved_splits Supabase okuma hatası (scripts/saved-splits-table.sql çalıştırılmamış olabilir), localStorage kullanılıyor:', e); }
 }
@@ -7961,11 +7976,12 @@ async function saveCurrentProgramAsSplit(){
   const entry = {id:'local_'+Date.now(), name:name.trim(), createdAt:new Date().toISOString(), schedule:dc(_woSchedule)};
   savedSplits = [entry, ...savedSplits];
   saveSavedSplitsLocal(savedSplits);
+  _splitUploads.add(entry.id);
   try{
     const {data, error} = await sb.from('saved_splits').insert({user_id:p.id, name:entry.name, schedule:entry.schedule}).select().single();
     if(error) throw error;
     if(data){ entry.id = data.id; saveSavedSplitsLocal(savedSplits); }
-  }catch(e){ console.error('saved_splits Supabase kaydı başarısız (scripts/saved-splits-table.sql çalıştırılmamış olabilir), sadece localStorage\'a yazıldı:', e); }
+  }catch(e){ _splitUploads.delete(entry.id); console.error('saved_splits Supabase kaydı başarısız (scripts/saved-splits-table.sql çalıştırılmamış olabilir), sadece localStorage\'a yazıldı:', e); }
   const t=document.createElement('div');
   t.style.cssText='position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid rgba(232,93,4,.3);border-radius:12px;padding:12px 20px;z-index:500;font-size:13px;color:#e85d04;white-space:nowrap;max-width:90vw;text-overflow:ellipsis;overflow:hidden';
   t.textContent=`✅ "${entry.name}" split olarak kaydedildi`;
