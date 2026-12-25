@@ -1100,7 +1100,7 @@ function updateOutboxPill(){
 }
 async function sendOutboxItem(item){
   if(item.kind==='set'){
-    let row = item.row;
+    let row = setRowForDb(item.row); // eski sürümün kuyruğunda fazladan alan olabilir
     const write = (r)=>sb.from('workout_sets').upsert(r, {onConflict:'user_id,day_index,exercise_index,set_index'}).select();
     let res = await write(row);
     if(res.error && /exercise_name/i.test(res.error.message||'') && /column/i.test(res.error.message||'')){
@@ -1884,11 +1884,14 @@ let lastSetSaveError = null;
 // halde HER set kaydi "Could not find the 'exercise_name' column" hatasiyla
 // sessizce basarisiz olurdu - 'ts' alaninda yasanmis AYNI bug sinifi).
 let _skipExerciseNameColumn = false;
+// workout_sets'e yalnız bu sütunlar yazılır. Bellekteki set (setCache) ekrana özel
+// alanlar da taşır; tabloda olmayan tek alan bütün kaydın reddedilmesine yol açar.
+const SET_COLUMNS = ['user_id','day_index','exercise_index','set_index','weight','reps','note','done','done_at','rir','exercise_name'];
+function setRowForDb(o){ return Object.fromEntries(SET_COLUMNS.filter(c=>o[c]!==undefined).map(c=>[c, o[c]])); }
 function queueSetOffline(userId, dayIdx, exIdx, setIdx, k){
   const cache = thisWeekSetCache||setCache;
   if(!cache[k]) return false;
-  const {db_id, ts, ...fields} = cache[k];
-  const row = {...fields, user_id:userId, day_index:storageDayIndex(userId, parseInt(dayIdx)), exercise_index:parseInt(exIdx), set_index:parseInt(setIdx)};
+  const row = setRowForDb({...cache[k], user_id:userId, day_index:storageDayIndex(userId, parseInt(dayIdx)), exercise_index:parseInt(exIdx), set_index:parseInt(setIdx)});
   return enqueueOutbox({id:setOutboxId(userId, row.day_index, row.exercise_index, row.set_index), kind:'set', row});
 }
 async function performSetSave(userId, dayIdx, exIdx, setIdx, k, attempt=1) {
@@ -1908,9 +1911,8 @@ async function performSetSave(userId, dayIdx, exIdx, setIdx, k, attempt=1) {
     // sadece daha once SUNUCUDAN OKUNMUS (ts cache'e girmis) setlerde
     // olustugu icin, ayni setler HER SEFERINDE, hicbir onceki fix'ten sonra
     // bile duzelmeden basarisiz oluyordu.
-    const {db_id, ts, ...cacheable} = cache[k];
-    if(_skipExerciseNameColumn) delete cacheable.exercise_name;
-    const row = {user_id: userId, day_index: storeDi, exercise_index: parseInt(exIdx), set_index: parseInt(setIdx), ...cacheable};
+    const row = setRowForDb({...cache[k], user_id: userId, day_index: storeDi, exercise_index: parseInt(exIdx), set_index: parseInt(setIdx)});
+    if(_skipExerciseNameColumn) delete row.exercise_name;
     let writeError = null, writtenRow = null;
     if(cache[k].db_id) {
       // ÖNEMLİ: .select() OLMADAN update() yazımın GERÇEKTEN bir satırı
