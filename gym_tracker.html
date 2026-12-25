@@ -254,6 +254,7 @@ ex-anim:not([still]){max-width:320px;margin:0 auto;min-height:200px}
 .xa-bar button{flex-shrink:0;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--border-strong);background:none;color:var(--text);font-family:inherit;font-size:12px;font-weight:600;cursor:pointer}
 .ex-anim-box{padding:6px 14px 2px}
 .ex-anim-box ex-anim:not([still]){max-width:230px;min-height:150px}
+.ex-anim-box ex-anim:is([n=wraise],[n=flarerow]):not([still]){max-width:320px}
 #onboardModal .goal-btn:not(.active){color:var(--text)}
 .xa-legend{font-size:11px;color:var(--text-muted);text-align:center;padding:0 0 8px}
 .xa-legend i{display:inline-block;width:9px;height:9px;border-radius:3px;background:var(--xa-a);margin-right:5px}
@@ -9692,6 +9693,8 @@ const EFFECTIVE_MUSCLE_MAP = {
   'cable lateral raise':{primary:['side_delt'],secondary:[]},
   'face pull':{primary:['rear_delt'],secondary:['traps']},
   'reverse pec deck':{primary:['rear_delt'],secondary:[]},
+  'seated w raise':{primary:['rear_delt'],secondary:['rhomboid']},
+  'seated cable row flared elbows':{primary:['rear_delt'],secondary:['rhomboid','biceps']},
   'incline db curl':{primary:['biceps'],secondary:[]},
   'bayesian cable curl':{primary:['biceps'],secondary:[]},
   'hammer curl':{primary:['biceps','brachialis'],secondary:[]},
@@ -10398,6 +10401,8 @@ const EXERCISE_DB = [
   {name:'Reverse Pec Deck',muscle:'Posterior Deltoid',muscles:['rear_delt'],sets:3,reps:'15',restSec:60,tip:'Arka delt',tier:'A'},
   {name:'Cable Rear Delt Fly',muscle:'Posterior Deltoid',muscles:['rear_delt'],sets:3,reps:'15',restSec:60,tip:'Çapraz kablo, sabit gerilim',tier:'A'},
   {name:'Upright Row',muscle:'Lateral Deltoid · Trapez',muscles:['side_delt'],sets:3,reps:'12',restSec:60,tip:'Dirsekleri omuz hizasına kadar kaldır',tier:'B'},
+  {name:'Seated W Raise',muscle:'Posterior Deltoid · Mid Back',muscles:['rear_delt','mid_back'],sets:3,reps:'12-15',restSec:60,tip:'Hafif ağırlık, savurma yok',tier:'A'},
+  {name:'Seated Cable Row (Flared Elbows)',muscle:'Posterior Deltoid · Mid Back',muscles:['rear_delt','mid_back'],sets:3,reps:'10-15',restSec:75,tip:'Dirsekler omuz hizasında',tier:'A'},
   {name:'Bent-Over Dumbbell Rear Delt Raise',muscle:'Posterior Deltoid',muscles:['rear_delt'],sets:3,reps:'15',restSec:60,tip:'Gövde öne eğik, hafif ağırlık',tier:'B'},
   {name:'Front Raise',muscle:'Anterior Deltoid',muscles:['front_delt'],sets:3,reps:'12-15',restSec:60,tip:'Ön delt presslerde zaten çok çalışır',tier:'C'},
   // BICEPS

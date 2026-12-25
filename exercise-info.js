@@ -27,6 +27,8 @@ const AILE={
   latiso:[['Dirseğin hafif bükük ve sabit; hareketi omzundan yap.','Kanatların gerilene kadar yavaşça geri dön.'],['Hareketi arka kolla yapmak','Belin kavislenmesi']],
   ohp:[['Karnını ve kalçanı sık, ağırlığı başının üstüne it.','Kontrollü biçimde başlangıç yüksekliğine indir.'],['Beli geriye bükmek','Ağırlığı öne doğru itmek','Yarım hareketle çalışmak']],
   raise:[['Dirseğin hafif bükük; kolunu omuz hizasına kadar kaldır.','2-3 saniyede indir.'],['Ağırlığı savurmak','Omuzları kulağa çekmek','Omuz hizasını çok geçmek']],
+  wraise:[['Dirseklerini geriye ve yana çekerken ellerini yukarı döndür; dumbbell\'lar omuz hizasına gelsin, kollarınla W yap.','Tepede bir saniye arka omzunu sık, yavaşça indir.'],['Gövdeyi kaldırarak ağırlığı savurmak','Dirsekleri gövdeye yapıştırmak','Çok ağır dumbbell seçmek']],
+  flarerow:[['Dirseklerini yana açarak barı bel hizasından boynunun altına çek.','Tepede arka omzunu sık, kollarını yavaşça uzat.'],['Dirsekleri gövdeye yaklaştırıp sırtla çekmek','Barı karna çekmek','Geriye yatarak hız almak']],
   rear:[['Dirseklerini geniş tut, kollarını geriye aç ve arka omzunu sık.','Yavaşça başlangıca dön.'],['Trapezle çekmek','Çok ağır çalışıp sallanmak']],
   curl:[['Dirseğini gövdenin yanında sabit tut, yalnız ön kolunla kıvır.','2-3 saniyede tam uzayana kadar indir.'],['Gövdeyi sallamak','Dirseği öne kaçırmak','Yarım hareketle indirmek']],
   tri:[['Üst kolun sabit; dirseğini tam uzat ve arka kolunu sık.','Yavaşça bükerek başlangıca dön.'],['Dirseklerin oynaması','Omuzdan yardım almak','Dönüşü hızla bırakmak']],
@@ -137,6 +139,8 @@ const L=[
 ['Upright Row','upright','raise','side','bar',2,'omuz','Barı omuz genişliğinde tut, gövdene yakın çek.'],
 ['Reverse Pec Deck','revpecdeck','rear','rear','makine',1,'','Göğsünü pede yasla, tutacakları omuz hizasında tut.'],
 ['Cable Rear Delt Fly','reardelt','rear','rear','kablo',1,'','Makaraları omuz hizasına ayarla, kabloları çapraz tut.'],
+['Seated W Raise','wraise','wraise','rear','db sehpa',1,'','Sehpanın ucuna otur, göğsünü uyluklarına yaklaştır, dumbbell\'ları aşağı sarkıt.',['W Raise','Dumbbell W Raise','Seated Rear Delt Row']],
+['Seated Cable Row (Flared Elbows)','flarerow','flarerow','rear','kablo',1,'','Geniş barı üstten tut, göğsün dik otur, kollarını öne uzat.',['Flared Elbow Cable Row','Seated Cable Row Flared Elbow','Wide Grip Seated Cable Row','Cable Rear Delt Row']],
 ['Bent-Over Dumbbell Rear Delt Raise','bentraise','rear','rear','db',1,'bel','Kalçadan öne eğil, dumbbell\'ları aşağı sarkıt.',['Rear Delt Fly','Bent Over Rear Delt Raise']],
 ['Barbell Curl','curl','curl','bi','bar',1,'dirsek','Barı omuz genişliğinde, avuçların yukarı bakacak şekilde tut.',['EZ Bar Curl','Barbell 21s']],
 ['Dumbbell Curl','dbcurl','curl','bi','db',1,'','Dumbbell\'ları avuçların öne bakacak şekilde yanında tut.',['DB Curl']],
@@ -187,12 +191,14 @@ const L=[
 ['Neck Extension','neckext','neck','neck','sehpa',2,'boyun','Yüzüstü yat, başın sehpanın dışında kalsın.'],
 ['Lateral Neck Flexion','neckside','neck','neck','',2,'boyun','Dik otur, omuzlarını sabit tut.'],
 ];
-const norm=s=>String(s||'').toLocaleLowerCase('en').replace(/\([^)]*\)/g,' ').replace(/[-_/]/g,' ').replace(/[^\p{L}\p{N} ]/gu,'').replace(/\s+/g,' ').trim();
+const tam=s=>String(s||'').toLocaleLowerCase('en').replace(/[-_/]/g,' ').replace(/[^\p{L}\p{N} ]/gu,'').replace(/\s+/g,' ').trim();
+const norm=s=>tam(String(s||'').replace(/\([^)]*\)/g,' '));
 const LISTE=L.map(r=>({ad:r[0],anim:r[1],aile:r[2],kalip:r[3],ekipman:r[4]?r[4].split(' '):[],seviye:r[5],zorlar:r[6]?r[6].split(' '):[],ilk:r[7],digerAd:r[8]||[]}));
 const DIZIN=new Map();
-LISTE.forEach(h=>[h.ad,...h.digerAd].forEach(a=>{const k=norm(a);if(!DIZIN.has(k))DIZIN.set(k,h);}));
+LISTE.forEach(h=>[h.ad,...h.digerAd].forEach(a=>{const k=tam(a);if(!DIZIN.has(k))DIZIN.set(k,h);}));
 // Yalnız tam ad eşleşir; benzer ad yanlış hareketi göstermesin diye tahmin yapılmaz.
-const bul=ad=>DIZIN.get(norm(ad))||null;
+// Parantez içi önce ada dahil denenir: "Seated Cable Row (Flared Elbows)" düz row değildir.
+const bul=ad=>DIZIN.get(tam(ad))||DIZIN.get(norm(ad))||null;
 const anlat=ad=>{const h=bul(ad);if(!h)return null;const [adim,hata]=AILE[h.aile];return {adimlar:[h.ilk,...adim],hatalar:hata};};
 
 // Eldeki ekipman ve sakatlıkla yapılabilir mi? equipment boşsa kısıt yok sayılır.

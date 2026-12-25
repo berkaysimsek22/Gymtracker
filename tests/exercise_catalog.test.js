@@ -49,3 +49,10 @@ test('hareket değişince set ve dinlenme kalır; süreli harekette hedef deği�
   const b = swappedExercise({ name: 'Crunch', sets: 3, reps: '15', restSec: 45, setsDef: [1] }, 'Plank');
   assert.ok(/sn/.test(b.reps) && !b.setsDef);
 });
+test('parantezli ad kendi hareketini bulur, tanınmayan parantez düz ada düşer', () => {
+  assert.strictEqual(Info.bul('Seated Cable Row (Flared Elbows)').anim, 'flarerow');
+  assert.strictEqual(Info.bul('seated cable row flared elbows').anim, 'flarerow');
+  assert.strictEqual(Info.bul('Seated Cable Row').anim, 'cablerow');
+  assert.strictEqual(Info.bul('Seated Cable Row (Geniş)').anim, 'cablerow');
+  assert.strictEqual(Info.bul('Seated W Raise').anim, 'wraise');
+});
