@@ -28,6 +28,16 @@ test('cleanJson boş girdiler', () => {
   assert.deepStrictEqual(cleanJson([]), []);
 });
 test('kütüphaneler repodan, sürümü adında yazılı dosyalardan yüklenir', () => {
-  const tags = src.match(/<script[^>]+src="[^"]+"/g);
+  // Kendi dosyalarımız sürümsüz ve repoda; geri kalan her şey sürümlü kütüphane olmalı
+  const own = /src="(exercise-anim|exercise-info|program-builder)\.js"/;
+  const tags = src.match(/<script[^>]+src="[^"]+"/g).filter(t => !own.test(t));
   assert.ok(tags.length && tags.every(t => /src="vendor\/[\w-]+\d+\.\d+\.\d+\.js"/.test(t)), tags.join());
+});
+
+test('aktivite türü sunucudan işaretleme içeremez', async () => {
+  const { constant, load } = require('./_extract');
+  const row = { activity_type: '<img src=x onerror=1>', duration_min: 5 };
+  const q = { select: () => q, eq: () => q, order: async () => ({ data: [row], error: null }) };
+  const { loadTodayActivityLogs } = load([constant('FREE_TEXT_KEYS'), fn('cleanJson'), fn('loadTodayActivityLogs')], ['loadTodayActivityLogs'], { sb: { from: () => q }, todayStr: () => '2026-01-01' });
+  assert.ok(!/[<>]/.test((await loadTodayActivityLogs('u'))[0].activity_type));
 });

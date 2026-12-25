@@ -9,4 +9,5 @@ Object.assign(global, {
   syncSetHistory: () => Promise.resolve(),
   readOutbox: () => [],
   isQueuedLogId: () => false,
+  exerciseMediaHtml: () => '',
 });
