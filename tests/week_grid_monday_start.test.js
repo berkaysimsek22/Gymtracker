@@ -22,6 +22,7 @@
 //
 // Çalıştırmak için: node tests/week_grid_monday_start.test.js
 
+require('./_globals');
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');

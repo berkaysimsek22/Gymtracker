@@ -61,11 +61,12 @@ function extractConst(name) {
 
 const parts = [
   extractConst('EXDB_TAG_TO_GROUP'),
-  extractConst('MUSCLE_ICON_COLORS'),
-  extractFunction('bodyFrontSvg'),
+  extractConst('BODY_MUSCLE_PATHS'), extractConst('BODY_DETAIL_PATHS'), extractConst('MUSCLE_HEAT_COLORS'), "const BODY_HEAD_PATH='M1 1',BODY_OUTLINE_PATH='M1 1';",
+  extractFunction('escapeHtml'), extractFunction('withTraps'), extractFunction('mirrorBodyPath'), extractFunction('bothSides'),
+  extractFunction('muscleHeatLevel'), extractFunction('muscleHeatColors'),
+  extractFunction('bodySvg'),
   extractFunction('muscleVolumeColor'),
   extractFunction('muscleVolumeLabel'),
-  extractFunction('dailyMuscleVolumeColor'),
   extractFunction('dailyMuscleVolumeLabel'),
   extractFunction('showMuscleVisual'),
 ].join('\n');

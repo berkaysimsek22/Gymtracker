@@ -8,6 +8,7 @@
 //
 // Çalıştırmak için: node tests/sync_exercise_edit.test.js
 
+require('./_globals');
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');

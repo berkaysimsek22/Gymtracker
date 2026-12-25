@@ -6,6 +6,7 @@
 //
 // Çalıştırmak için: node tests/delete_exercise_button.test.js
 
+require('./_globals');
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');

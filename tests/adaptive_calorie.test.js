@@ -10,6 +10,7 @@
 //
 // Çalıştırmak için: node tests/adaptive_calorie.test.js
 
+require('./_globals');
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');

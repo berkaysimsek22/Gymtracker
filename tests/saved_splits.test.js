@@ -11,6 +11,7 @@
 //
 // Çalıştırmak için: node tests/saved_splits.test.js
 
+require('./_globals');
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
@@ -76,6 +77,8 @@ const dataParts = [
   extractFunction('dc'),
   extractFunction('loadSavedSplitsLocal'),
   extractFunction('saveSavedSplitsLocal'),
+  'const _splitUploads = new Set(); const currentUser = {id: "u1"};',
+  extractFunction('uploadLocalSplits'),
   extractFunction('loadSavedSplits'),
   extractFunction('saveCurrentProgramAsSplit'),
   extractFunction('deleteSavedSplit'),
@@ -129,6 +132,29 @@ console.log('== loadSavedSplits: localStorage önce, Supabase best-effort ==');
     assert.strictEqual(h.getSavedSplits().length, 1);
     assert.strictEqual(h.getSavedSplits()[0].id, 'remote_1');
     assert.strictEqual(JSON.parse(ls.getItem('savedSplits'))[0].name, 'Uzak Split', 'localStorage da güncellenmeli');
+  });
+
+  const twoSplits = () => makeLocalStorage({ savedSplits: JSON.stringify([
+    { id: 'local_1', name: 'Yalnız cihazda', createdAt: '2026-01-01', schedule: [] }, { id: 'eski_uzak', name: 'Silinmiş', createdAt: '2026-01-01', schedule: [] }]) });
+  const tableSb = (inserted, fail) => ({ from: () => ({
+    select: () => ({ eq: () => ({ order: async () => ({ data: [] }) }) }),
+    insert: (row) => ({ select: () => ({ single: async () => { if (fail) return { error: new Error('yazılamadı') }; inserted.push(row); return { data: { id: 'r' + inserted.length } }; } }) }),
+  }) });
+  await atest('sunucu boş dönerse yalnız cihazda duran split silinmez, bir kez yüklenir', async () => {
+    const ls = twoSplits(), inserted = [];
+    const h = makeDataHarness({ ls, sbMock: tableSb(inserted) });
+    await Promise.all([h.loadSavedSplits('u1'), h.loadSavedSplits('u1')]);
+    assert.deepStrictEqual(inserted.map(r => [r.user_id, r.name]), [['u1', 'Yalnız cihazda']]);
+    assert.deepStrictEqual(JSON.parse(ls.getItem('savedSplits')).map(s => s.name), ['Yalnız cihazda']);
+  });
+  await atest('yükleme başarısızsa split cihazda kalır; koç öğrenciyi açınca öğrenciye yüklenmez', async () => {
+    const ls = twoSplits();
+    const h = makeDataHarness({ ls, sbMock: tableSb([], true) });
+    await h.loadSavedSplits('u1');
+    assert.strictEqual(JSON.parse(ls.getItem('savedSplits'))[0].id, 'local_1');
+    const inserted = [], h2 = makeDataHarness({ ls: twoSplits(), sbMock: tableSb(inserted) });
+    await h2.loadSavedSplits('ogrenci');
+    assert.strictEqual(inserted.length, 0);
   });
 
   console.log('== saveCurrentProgramAsSplit: isim sorulur, DEEP CLONE olarak kaydedilir ==');

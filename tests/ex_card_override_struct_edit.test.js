@@ -18,6 +18,7 @@
 //
 // Çalıştırmak için: node tests/ex_card_override_struct_edit.test.js
 
+require('./_globals');
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');

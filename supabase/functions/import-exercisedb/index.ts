@@ -22,8 +22,9 @@
 // calistirmis olman gerekiyor ('exercises' ve 'exercise_import_progress'
 // tablolari orada tanimli).
 //
-// Cagirma: fonksiyonun URL'ine (Dashboard'daki "Test"/"Invoke" paneli ya da
-// tarayicidan) herhangi bir istek atman yeterli. 10 istek/gun RapidAPI
+// Cagirma: Dashboard'daki "Test"/"Invoke" panelinden, rol olarak service_role
+// secerek. Baska rolle ya da tarayici adresinden cagrilirsa 403 doner.
+// 10 istek/gun RapidAPI
 // limiti nedeniyle her cagri en fazla 9 isim arar, ilerlemeyi
 // 'exercise_import_progress' tablosuna (hangi isme kadar geldigi) kaydeder -
 // limit dolarsa ertesi gun ayni URL'i tekrar cagirinca kaldigi yerden devam
@@ -119,10 +120,33 @@ const TARGET_NAMES: string[] = [
 
 const MAX_REQUESTS_PER_RUN = 9; // 10/gun limitinin altinda guvenli pay birak
 
-Deno.serve(async (_req: Request) => {
+// Yalniz yonetici ya da service_role anahtari ile cagrilabilir; yoksa herkes
+// RapidAPI kotasini bitirebilirdi.
+async function isAllowed(req: Request, url: string, serviceKey: string): Promise<boolean> {
+  const header = req.headers.get("Authorization") ?? "";
+  const token = header.replace(/^bearer\s+/i, "").trim();
+  if (!token) return false;
+  if (token === serviceKey) return true;
+  const caller = createClient(url, Deno.env.get("SUPABASE_ANON_KEY")!, {
+    global: { headers: { Authorization: `Bearer ${token}` } },
+  });
+  const { data: user, error: userErr } = await caller.auth.getUser(token);
+  if (userErr || !user?.user) return false;
+  const { data, error } = await caller.rpc("is_admin");
+  return !error && data === true;
+}
+
+Deno.serve(async (req: Request) => {
   const RAPIDAPI_KEY = Deno.env.get("RAPIDAPI_KEY");
   const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
   const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+
+  if (!(await isAllowed(req, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY))) {
+    return new Response(JSON.stringify({ error: "Bu islem icin yonetici yetkisi gerekiyor." }), {
+      status: 403,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
 
   if (!RAPIDAPI_KEY) {
     return new Response(

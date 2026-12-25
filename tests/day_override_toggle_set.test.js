@@ -16,6 +16,7 @@
 //
 // Çalıştırmak için: node tests/day_override_toggle_set.test.js
 
+require('./_globals');
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
@@ -84,7 +85,7 @@ function makeFakeDoc(elements) {
 
   console.log('\n== toggleSet: override günde EKRANDA GÖRÜNEN (override) egzersize göre çalışır, BASE\'e göre DEĞİL ==');
 
-  await test('set_history\'ye BASE programdaki değil, override\'daki egzersiz adı yazılır', async () => {
+  await test('işaretlenen set, set geçmişine aynı gün/hareket/set konumuyla iletilir', async () => {
     const setCache = {};
     const historyLogs = [];
     const elements = {
@@ -102,7 +103,7 @@ function makeFakeDoc(elements) {
     const baseDay = { exercises: [{ name: 'Overhead Press', sets: 3 }] };
     const overrideDay = { exercises: [{ name: 'Hip Thrust', sets: 3 }] };
     const factory = new Function(
-      'setCache', 'document', 'getDayOverride', 'activeProgram', 'startRest', 'logSetHistory',
+      'setCache', 'document', 'getDayOverride', 'activeProgram', 'startRest', 'syncSetHistory',
       'loadWorkoutTimer', 'startWorkoutTimer', 'openRIRPopup', 'closeRIRPopup',
       'renderDayTabs', 'saveSetImmediate', 'autoFinishIfAllSetsDone', 'lastSetSaveError',
       parts + '\nreturn toggleSet;'
@@ -110,13 +111,13 @@ function makeFakeDoc(elements) {
     const toggleSet = factory(
       setCache, doc,
       () => ({ day_data: overrideDay }), () => ([baseDay]),
-      () => {}, (uid, name, weight, reps) => historyLogs.push({ name, weight, reps }),
+      () => {}, (...args) => historyLogs.push(args),
       () => true, () => {}, () => {}, () => {},
       () => {}, async () => true, async () => {}, null
     );
     await toggleSet('u1', 0, 0, 0, 90);
     assert.strictEqual(historyLogs.length, 1);
-    assert.strictEqual(historyLogs[0].name, 'Hip Thrust', 'set_history override\'daki egzersiz adıyla loglanmalı, BASE\'deki ile DEĞİL');
+    assert.deepStrictEqual(historyLogs[0], ['u1', 0, 0, 0]);
   });
 
   await test('ilerleme rozeti (mp_di_ei) override\'daki set sayısına göre hesaplanır, BASE\'in set sayısına göre DEĞİL', async () => {
@@ -134,7 +135,7 @@ function makeFakeDoc(elements) {
     const baseDay = { exercises: [{ name: 'X', sets: 5 }] };
     const overrideDay = { exercises: [{ name: 'X', sets: 1 }] };
     const factory = new Function(
-      'setCache', 'document', 'getDayOverride', 'activeProgram', 'startRest', 'logSetHistory',
+      'setCache', 'document', 'getDayOverride', 'activeProgram', 'startRest', 'syncSetHistory',
       'loadWorkoutTimer', 'startWorkoutTimer', 'openRIRPopup', 'closeRIRPopup',
       'renderDayTabs', 'saveSetImmediate', 'autoFinishIfAllSetsDone', 'lastSetSaveError',
       parts + '\nreturn toggleSet;'

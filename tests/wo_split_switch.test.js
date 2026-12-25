@@ -9,6 +9,7 @@
 //
 // Çalıştırmak için: node tests/wo_split_switch.test.js
 
+require('./_globals');
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');

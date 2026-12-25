@@ -23,6 +23,7 @@
 //
 // Çalıştırmak için: node tests/week_grid_past_week_completion.test.js
 
+require('./_globals');
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
@@ -53,7 +54,7 @@ test('weekOffset!==0 iken renderWeekGrid, henüz yüklenmemiş haftayı ensureWe
 test('loadSessionLogs, weekSessionCacheExtra\'yı sıfırlar (profil değişimi/mutasyon sonrası eski/yanlış profile ait veri kalmasın)', () => {
   const idx = src.indexOf('async function loadSessionLogs(userId)');
   assert.ok(idx !== -1, 'loadSessionLogs bulunamadı');
-  const body = src.slice(idx, idx + 600);
+  const body = src.slice(idx, src.indexOf('\n}', idx));
   assert.ok(body.includes('weekSessionCacheExtra = {};'), 'loadSessionLogs weekSessionCacheExtra\'yı sıfırlamalı: ' + body);
 });
 
