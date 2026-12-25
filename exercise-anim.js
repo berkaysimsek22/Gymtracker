@@ -87,6 +87,9 @@ const POSE={
   pulldown(p,o){const hip=[146,208],tor=lerp(-3,-14,p),h=[lerp(168,163,p),lerp(26,120,p)],q={hip,tor,head:lerp(-10,-6,p),ank:[214,292],hand:h,side:-1,ua:lerp(1,.88,p),fa:lerp(1,.95,p),load:h};if(o.one)q.hand2=[190,196];if(o.neutral){q.ua=1;}return q;},
   straightarm(p){const hip=[132,150],t=lerp(26,12,p);return {hip,tor:t,head:t*.4,ank:[138,292],arm:[lerp(-118,-14,p),lerp(-126,-20,p)]};},
   cablerow(p){const hip=[108,228],t=lerp(10,-6,p),s=shOf(hip,t),h=mid([s[0]+99,s[1]+24],[hip[0]+34,hip[1]-46],p);return {hip,tor:t,head:0,ank:[238,250],ft:-52,hand:h,load:h,side:-1};},
+  // Dirsekler açık çekiş: üst kol yana açıldığı için yandan kısalmış görünür
+  flarerow(p){const hip=[108,228],t=lerp(8,-8,p),s=shOf(hip,t),h=mid([s[0]+88,s[1]+48],[s[0]+32,s[1]-12],p);return {hip,tor:t,head:-2,ank:[238,250],ft:-52,hand:h,load:h,side:-1,ua:lerp(1,.66,p),fa:lerp(1,.9,p)};},
+  wraise(p){return {hip:[104,220],tor:lerp(42,38,p),head:lerp(30,22,p),ank:[176,292],arm:[lerp(-8,56,p),lerp(-10,-110,p)],ua:lerp(1,.78,p),fa:lerp(1,.94,p)};},
   csrow(p){const hip=[128,176],t=48,s=shOf(hip,t),h=mid([s[0]+6,s[1]+101],[s[0]-22,s[1]+56],p);return {hip,tor:t,head:40,ank:[86,290],ft:14,ank2:[72,290],ft2:14,hand:h,load:h,side:-1,ua:lerp(1,.9,p)};},
   bentrow(p,o){const hip=[o.land?118:122,o.land?172:164],t=o.t||54,s=shOf(hip,t),h=mid([s[0]+4,s[1]+101],o.one?[s[0]-34,s[1]+44]:[s[0]-20,s[1]+52],p),q={hip,tor:t,head:t*.65,ank:[o.land?146:152,292],hand:h,load:h,side:-1,ua:lerp(1,.92,p)};if(o.one)q.hand2=o.bench?[s[0]+30,226]:[178,206];if(o.bench){q.ank2=[60,224];q.ft2=100;q.leg2=[24,92];}return q;},
   facepull(p){const hip=[118,148],t=lerp(-2,-7,p),s=shOf(hip,t),h=mid([s[0]+100,s[1]-22],[s[0]+34,s[1]-30],p);return {hip,tor:t,head:0,ank:[136,292],ank2:[96,290],hand:h,load:h,side:-1,ua:lerp(1,.62,p),fa:lerp(1,.8,p)};},
@@ -121,10 +124,10 @@ const FRONT={
   fly(p,o){const y={mid:[0,6],low:[62,-34],high:[-48,62]}[o.d||'mid'],q={ph:lerp(4,92,p),yh:lerp(y[0],y[1],p)};if(o.rev)q.ph=lerp(92,4,p);if(o.one){q.ph=lerp(4,112,p);q.hand2=[34,84];}return {...q,...(o.sit?SIT:{}),...(o.lie?LIE:{})};},
   reardelt(p,o){return {ph:lerp(o.cross?106:90,2,p),yh:0};},
   bentraise(p){const a=lerp(-4,-82,p);return {arm:[a,a-6],sc:.46,headDy:20,hipY:158,over:1};},
-  // onde: kollar ve yük gövdenin öbür yanında, yani gövdenin arkasında çizilir
-  wraise(p){return {...SIT,onde:1,sc:lerp(.68,.72,p),headDy:14,arm:[lerp(-5,-52,p),lerp(-1,-166,p)],us:lerp(1,.96,p)};},
+  // egik: gövde izleyene doğru eğik, baş gövdenin önünde çizilir
+  wraise(p){return {...SIT,egik:1,sc:lerp(.74,.78,p),headDy:12,arm:[lerp(-9,-52,p),lerp(-5,-166,p)],us:lerp(1,.96,p)};},
   // Eller barda sabit aralıkta; bar bel hizasından boyun altına çıkar, dirsekler yana açılır
-  flarerow(p){return {...SIT,onde:1,hipY:228,kneeDx:36,ankS:[34,288],sc:lerp(1,.97,p),el:[lerp(-24,-70,p),lerp(.72,1,p)],hand:[60,lerp(66,-17,p)]};},
+  flarerow(p){return {...SIT,hipY:224,kneeDx:38,ankS:[36,290],el:[lerp(-24,-70,p),lerp(.72,1,p)],hand:[60,lerp(66,-5,p)]};},
   upright(p){return {el:[lerp(-10,-98,p),lerp(1,.8,p)],hand:mid([22,101],[28,24],p)};},
   sumo(p){return {hipY:lerp(158,214,p),ankDx:66,ths:lerp(1,.92,p),hand:[4,lerp(97,97,p)],fs:1,es:1};},
   abduct(p){const k=lerp(16,64,p);return {...SIT,kneeDx:k,ankS:[lerp(16,52,p),292],arm:[-14,8],pads:1};},
@@ -221,8 +224,8 @@ const LIST={
   tbar:[S,'bentrow',{land:1,t:48},'rod:28,298','',{...ROW,erec:.4},1,['Tutacağı karnına çek','Yavaşça indir']],
   meadows:[S,'bentrow',{one:1,t:60},'rod:326,298','',{lats:1,mid:.8,bi:.4,rd:.5},1,['Dirseğini geniş tut, geriye çek','Yavaşça indir, gerin']],
   renegade:[S,'pushup',{row:1},'dbn','',{mid:1,lats:.7,abs:.7,bi:.4},1,['Kalça sabit, dirseğini çek','Kontrollü yere bırak']],
-  flarerow:[B,'flarerow',{},'fcbar','frow',{rd:1,mid:.7,traps:.5,bi:.3},1,['Barı boynunun altına çek, dirsekler yanda','Kollarını yavaşça uzat']],
-  wraise:[B,'wraise',{},'db','fseatb',{rd:1,mid:.6,traps:.4},1,['Dirseklerini yana aç, kollarınla W yap','Yavaşça indir']],
+  flarerow:[S,'flarerow',{},'cable:322,262','rowmach',{rd:1,mid:.7,traps:.5,bi:.3},1,['Barı boynunun altına çek, dirsekler yanda','Kollarını yavaşça uzat']],
+  wraise:[S,'wraise',{},'db','stool',{rd:1,mid:.6,traps:.4},1,['Dirseklerini yana aç, kollarınla W yap','Yavaşça indir']],
   facepull:[S,'facepull',{},'cable:322,40','tower',{rd:1,traps:.6,mid:.6},1,['İpi yüzüne çek, dirsekler geniş','Yavaşça uzat']],
   ohp:[S,'ohp',{},'plate','',OHP,1,['Barı başının üstüne it','Köprücük hizasına indir']],
   bbseatohp:[S,'ohp',{seat:1},'plate','seatback2',OHP,1,['Başının üstüne it','Çene hizasına indir']],
@@ -352,8 +355,6 @@ const GEAR={
   decsit:g=>{line(g,'M110 246V305M226 220V305M90 305H290M284 305V222',7);slab(g,166,232,-20,176,13);slab(g,278,240,0,22,14);},
   fpost:g=>line(g,'M16 305V4M60 305V20',8),ftower:g=>line(g,'M16 305V4',8),ftowerr:g=>line(g,'M328 305V4',8),ftowers:g=>line(g,'M12 305V4M328 305V4',8),
   fseat:g=>{line(g,'M170 240V305M130 305H210',8);rect(g,142,100,56,116,10);rect(g,128,226,84,16,8);},fseatb:g=>{line(g,'M170 240V305M130 305H210',8);rect(g,128,226,84,16,8);},
-  frow:g=>{line(g,'M170 246V305M120 305H220',8);rect(g,120,234,100,14,7);},
-  frowback:g=>{line(g,'M104 305V34H236V305',7);rect(g,104,262,30,34,5);rect(g,206,262,30,34,5);},
   fbench:g=>{rect(g,140,22,60,200,14);},
 };
 const FRONTGEAR={pulldown:g=>el(g,'circle',{cx:203,cy:193,r:11,fill:'var(--xa-pad)',stroke:'var(--xa-g2)','stroke-width':2}),bar:g=>el(g,'circle',{cx:170,cy:12,r:7,fill:'var(--xa-g2)',stroke:'var(--xa-e)','stroke-width':1.5}),lowbar:g=>el(g,'circle',{cx:106,cy:146,r:7,fill:'var(--xa-g2)',stroke:'var(--xa-e)','stroke-width':1.5}),dipbars:g=>el(g,'circle',{cx:166,cy:182,r:6,fill:'var(--xa-g2)',stroke:'var(--xa-e)','stroke-width':1.5})};
@@ -432,20 +433,19 @@ function buildSide(svg,x,hot){
 function buildFront(svg,x,hot){
   const [view,pn,o,load='',gear,mus,, ,extra]=x, [kind,pt]=load.split(':'), back=view===B, P=(n,f)=>part(svg,n,f,mus,hot), from=pt?pt.split(',').map(Number):null, base=[170,150];
   const q0={...FRONT[pn](0,o),...extra}, legsFront=q0.seat, seatOver=back&&legsFront;
-  if(gear==='frow') GEAR.frowback(el(svg,'g',{opacity:.55}));
   if(gear&&!seatOver) GEAR[gear](el(svg,'g',{}));
   const T=back||q0.over?'btorso':'ftorso', U=back||q0.over?'bupper':'fupper';
   const cab=/^f(cable|cross)/.test(kind)?[0,1].map(()=>el(svg,'line',{stroke:'var(--xa-g2)','stroke-width':2.5})):[];
   const mkLeg=far=>({th:P('fthigh',far),sh:P('fshank',far),ft:P(back?'bfoot':'ffoot',far)}), mkArm=()=>({up:P(U),fo:P('fore'),ha:P('hand')});
   let LG=null, to, hd, over=q0.over, lg2=pn==='curtsy'?mkLeg(1):null;
   let AR=null; const itemG=el(null,'g',{}); const mkBar=()=>{const g=el(svg,'g',{});if(kind==='fcbar')rect(g,-92,-3.5,184,7,3.5,'var(--xa-g)');else{rect(g,-86,-3,172,6,3,'var(--xa-g2)');[-1,1].forEach(s=>rect(g,s*86-7,-26,14,52,5,'var(--xa-g)'));}return g;};
-  let barG=kind==='fcbar'?mkBar():null; if(back&&(q0.ph!==undefined||q0.onde)){AR=[mkArm(),mkArm()];svg.append(itemG);}
+  let barG=null; if(back&&q0.ph!==undefined){AR=[mkArm(),mkArm()];svg.append(itemG);}
   if(back&&legsFront) LG=[mkLeg(1),mkLeg(1)];
   if(!legsFront) LG=[mkLeg(),lg2||mkLeg()];
-  if(over){to=P(T);hd=P('bhead');}else{hd=back?null:P('fhead');to=P(T);if(back)hd=P('bhead');}
+  if(over){to=P(T);hd=P('bhead');}else{hd=back||q0.egik?null:P('fhead');to=P(T);if(!hd)hd=P(back?'bhead':'fhead');}
   if(!LG) LG=[mkLeg(),mkLeg()];
   if(seatOver) GEAR[gear](el(svg,'g',{}));
-  if(kind==='fbar') barG=mkBar();
+  if(kind==='fbar'||kind==='fcbar') barG=mkBar();
   if(!AR){AR=[mkArm(),mkArm()];svg.append(itemG);} const items=[];
   if(['db','dbn','kb','disc','fdisc','fpads'].includes(kind)||cab.length){const n=(kind==='kb'||kind==='disc')?1:2;for(let i=0;i<n;i++){const g=el(itemG,'g',{});if(kind==='fpads')rect(g,-7,-34,14,44,6);else drawLoad(g,cab.length?'grip':kind);items.push(g);}}
   const kp=q0.pads?[0,1].map(()=>rect(svg,-7,-16,14,32,6)):[];
@@ -477,14 +477,28 @@ function buildFront(svg,x,hot){
     cab.forEach((c,i)=>{if(kind==='fcable'&&i===1){c.style.display='none';return;}const s=i?-1:1,X=kind==='fcable'?from[0]:kind==='fcross'?170-s*158:170+s*158,Y=kind==='fcross'?70:from[1];c.setAttribute('x1',X);c.setAttribute('y1',Y);c.setAttribute('x2',tips[i].w[0]);c.setAttribute('y2',tips[i].w[1]);});
   };
 }
+// Tek açının yetmediği hareketler: yandan figürün yanına önden görünüm de çizilir.
+// [önden kayıt, yandan figürün x kayması, önden figürün x kayması, viewBox]
+const ONDEN={
+  wraise:[[F,'wraise',{},'db','fseatb',{traps:.4}],-34,140,'0 62 440 250'],
+  flarerow:[[F,'flarerow',{},'fcbar','fseatb',{traps:.5,bi:.3}],-56,222,'0 52 490 260'],
+};
 const VB={ohp:'-30 -80 400 394',stepup:'0 -44 340 358',legraise:'-10 -10 370 364',kneeraise:'-10 -10 370 364',t2b:'-10 -40 370 394',hang:'0 -6 340 320',bbseatohp:'0 -30 340 344',dbohp:'0 -20 340 334',mohp:'0 -20 340 334',arnold:'0 -20 340 334',ohext:'0 -20 340 334',ohcable:'0 -36 340 350',landmine:'0 -34 350 348',calf:'0 -26 340 340',calfm:'0 -26 340 340',slcalf:'0 -26 340 340',pullover:'-34 -6 340 320',slrdl:'-26 -6 350 320',superman:'-38 -6 400 320',deadbug:'-10 -6 360 320',rollout:'4 -6 350 320',dragon:'0 -26 356 340',twist:'20 20 300 294',liecurl:'-12 -6 340 320',neckext:'-6 -6 340 320'};
 function mount(host,key,still){
   const x=LIST[key]; if(!x) return null;
   defs();
-  const svg=el(host,'svg',{viewBox:VB[key]||'0 -6 340 320','aria-hidden':'true'}), hot=[];
-  if(key!=='dbfly') rect(svg,-40,305,440,3,1.5,'var(--xa-l)');
-  if(x[0]===B&&!still) el(svg,'text',{x:24,y:12,'font-size':15,'font-weight':600,fill:'var(--xa-g2)'}).textContent='Arkadan görünüm';
-  const draw=(x[0]===S?buildSide:buildFront)(svg,x,hot);
+  const duo=!still&&ONDEN[key], svg=el(host,'svg',{viewBox:duo?duo[3]:VB[key]||'0 -6 340 320','aria-hidden':'true'}), hot=[];
+  if(duo) svg.style.aspectRatio=duo[3].split(' ').slice(2).join('/');
+  if(key!=='dbfly') rect(svg,-40,305,duo?580:440,3,1.5,'var(--xa-l)');
+  const yazi=(x,y,t,o)=>{el(svg,'text',{x,y,'font-size':15,'font-weight':600,fill:'var(--xa-g2)',...o}).textContent=t;};
+  if(x[0]===B&&!still) yazi(24,12,'Arkadan görünüm');
+  const ciz=(e,dx)=>(e[0]===S?buildSide:buildFront)(dx?el(svg,'g',{transform:`translate(${dx})`}):svg,e,hot);
+  let draw;
+  if(duo){
+    const a=ciz(x,duo[1]), b=ciz(duo[0],duo[2]);
+    draw=p=>{a(p);b(p);};
+    const y=+duo[3].split(' ')[1]+19; yazi(duo[1]+140,y,'Yandan',{'text-anchor':'middle','font-size':19}); yazi(duo[2]+170,y,'Önden',{'text-anchor':'middle','font-size':19});
+  }else draw=ciz(x);
   const set=p=>{draw(p);hot.forEach(([e,v])=>e.setAttribute('opacity',(v*(still?1:.62+.38*(x[6]===2?1:p))).toFixed(2)));};
   const mode=x[6], up=mode===1, sym=mode>=2, A=sym?1500:up?1300:2000, H=mode===2?0:300, C=sym?1500:up?2000:1300, E=mode===2?0:mode===3?300:500, T=A+H+C+E;
   return {svg,set,cues:x[7],T,at(ms){const u=ms%T;set(u<A?ease(u/A):u<A+H?1:u<A+H+C?1-ease((u-A-H)/C):0);return u<A+H?0:1;}};
