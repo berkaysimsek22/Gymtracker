@@ -22,6 +22,8 @@
 <script src="program-builder.js"></script>
 <script src="muscle-map.js"></script>
 <script src="food-db.js"></script>
+<script src="cycle.js"></script>
+<script src="form-coach.js"></script>
 <script>
 // Tema <style> bloğundan ÖNCE, mümkün olan en erken anda uygulanır - yoksa
 // sayfa önce koyu temayla boyanıp bir an sonra açığa döner (flash of wrong theme).
@@ -802,6 +804,7 @@ ex-anim:not([still]){max-width:320px;margin:0 auto;min-height:200px}
           <div id="dashSummaryLine" style="font-size:12px;color:var(--text-sub);margin-top:2px"></div>
           <div id="dashMotivation" style="font-size:11px;color:var(--text-muted);margin-top:6px;font-style:italic"></div>
           <div id="dashTodayCard" style="margin-top:12px"></div>
+          <div id="dashCycleCard" style="margin-top:12px"></div>
         </div>
 
         <div class="bq-divider"></div>
@@ -2519,6 +2522,7 @@ async function renderDashboard(){
   await Promise.all([
     nextCard,
     renderDashTodayCard(),
+    typeof renderDashCycleCard==='function' ? renderDashCycleCard() : null,
     renderDashCalCard(),
     renderDashWater(),
     renderDashMuscleMap(),
@@ -5276,6 +5280,7 @@ function buildExCard(ex, di, ei, prevSets, isOverride) {
   const gifHtml = `<div class="ex-anim-box">${exerciseMediaHtml(ex.name)}
     <div class="ex-help">
       <button class="btn btn-outline btn-sm" onclick="showExerciseDetailModal(${di},${ei})">Nasıl yapılır?</button>
+      ${typeof FormCoach!=='undefined' && FormCoach.supports(ex.name)?`<button class="btn btn-outline btn-sm" onclick="FormCoach.open(${jsArg(ex.name)})">📷 Koç</button>`:''}
       ${canSwap?`<button class="btn btn-outline btn-sm" onclick="openSwapModal(${di},${ei})">Değiştir</button>`:''}
     </div></div>`;
   card.innerHTML = `<div class="ex-header" onclick="toggleEC('ec_${di}_${ei}')">
