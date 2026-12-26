@@ -208,7 +208,7 @@ function renderResult(state, c){
     <div style="margin-top:12px;font-size:14px;line-height:1.5"><b>Antrenman:</b> ${esc(dt.advice)}${dt.id==='light'?srcLine('rir'):''}</div>
     ${def.notes.map(n=>`<div style="font-size:13px;line-height:1.5;margin-top:6px">• ${esc(n.text)}${srcLine(n.src)}</div>`).join('')}
     ${c && dt.id!=='normal' && dt.id!=='strong'?`<div style="font-size:12px;color:var(--muted);margin-top:4px">Isınınca kendini iyi hissedersen normal programa geçebilirsin.</div>`:''}
-    ${!c?`<button class="btn btn-outline btn-sm" style="width:100%;margin-top:10px" onclick="Cycle.redo()">Bugün nasılsın? Sabah kaydı (isteğe bağlı)</button>`:''}
+    ${!c?`<button class="btn btn-outline btn-sm" style="width:100%;margin-top:10px" onclick="Cycle.redo()">Bugün kendimi farklı hissediyorum</button>`:''}
     <div style="margin-top:12px;font-size:14px"><b>Beslenme</b></div>
     ${tips.map(x=>`<div style="font-size:13px;line-height:1.5;margin-top:4px">• ${esc(x.text)}${srcLine(x.src)}</div>`).join('')}
     <details style="margin-top:12px;font-size:12px;color:var(--muted)"><summary style="cursor:pointer">Bu öneri nasıl hesaplanıyor?</summary>
