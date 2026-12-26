@@ -50,3 +50,13 @@ test('normal his (hepsi 3, ağrı yok) her evrede normal gün verir', () => {
   for(const d of ['2026-03-02','2026-03-08','2026-03-14','2026-03-20','2026-03-26'])
     assert.strictEqual(C.dayType(C.readiness({ energy:3, sleep:3, mood:3, pain:'none' }, C.phaseFor(s, d))).id, 'normal', d);
 });
+test('sabah kaydı yokken varsayılan evreye göre: her evrede normal gün, kaynaklı not', () => {
+  const s = { lastStart:'2026-03-01', starts:['2026-03-01'], avgLen:28, contraception:'none' };
+  for(const d of ['2026-03-02','2026-03-08','2026-03-14','2026-03-20','2026-03-26']){
+    const def = C.phaseDefault(C.phaseFor(s, d));
+    assert.strictEqual(def.day.id, 'normal', d);
+    assert.ok(def.notes.length >= 1, d);
+    def.notes.forEach(n => assert.ok(n.src === null || C.SOURCES[n.src]));
+  }
+  assert.deepStrictEqual(C.phaseDefault(C.phaseFor({ ...s, contraception:'pill' }, '2026-03-02')).notes, []);
+});

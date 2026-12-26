@@ -1,5 +1,6 @@
 // Döngüye uyumlu günlük öneri (yalnız kadın profillerinde, isteğe bağlı).
-// Kararın ana kaynağı sabah his kaydı; regl döngüsü evresi küçük bir etken.
+// Varsayılan öneri döngü evresine göre (kanıtı olan notlarla); isteğe bağlı sabah
+// kaydı doldurulursa öneri o günkü hisse göre değişir.
 // Sebep: araştırmalar döngü evresinin kuvvet performansına ve antrenman
 // adaptasyonuna anlamlı bir etkisini göstermiyor (Colenso-Semple ve ark., 2023;
 // McNulty ve ark., 2020), ama kişinin o günkü enerjisi, uykusu ve ağrısı değişiyor.
@@ -19,6 +20,10 @@ const SOURCES = {
   iron: 'ABD Ulusal Sağlık Enstitüleri (NIH ODS): regl gören kadınlarda demir ihtiyacı daha yüksektir (19–50 yaş için günlük 18 mg).',
   protein: 'Morton ve ark. (2018), British Journal of Sports Medicine: kas kazanımı için günlük ~1,6 g/kg protein yeterli; döngüye göre değiştirmeye gerek yok.',
   rir: 'Refalo ve ark. (2023), Sports Medicine: failure\'a gitmeden (1–3 tekrar yedekle) yapılan setler de kas gelişimini büyük ölçüde sağlar.',
+  pain: 'Armour ve ark. (2019), Cochrane derlemesi: düzenli egzersiz regl ağrısının şiddetini azaltabilir (kanıt kalitesi düşük-orta).',
+  foll: 'Sung ve ark. (2014), SpringerPlus: foliküler evrede yoğunlaştırılan kuvvet antrenmanı daha fazla kazanım sağladı; küçük bir çalışma, kanıt sınırlı.',
+  acl: 'Herzberg ve ark. (2017), Orthopaedic Journal of Sports Medicine: yumurtlama öncesi dönemde diz ön çapraz bağ sakatlığı biraz daha sık görülebilir; kanıt düşük kaliteli.',
+  temp: 'Yumurtlamadan sonra progesteron vücut ısısını yaklaşık 0,3–0,5 °C yükseltir; sıcakta terleme ve sıvı kaybı artabilir.',
   red: 'IOC uzlaşı bildirisi (Mountjoy ve ark., 2023): 3 ay veya daha uzun regl olmaması düşük enerji alımının (RED-S) işareti olabilir; doktor değerlendirmesi gerekir.'
 };
 
@@ -84,6 +89,25 @@ function dayType(score){
   return { id:'recovery', label:'Toparlanma günü', advice:'Bugün ağırlık yok: 20–30 dakika yürüyüş, mobilite ve esneme.' };
 }
 
+// Sabah kaydı yokken evreye göre varsayılan öneri. Kanıt evreye göre hacim
+// düşürmeyi desteklemediği için varsayılan her evrede "normal gün"; evreye
+// özgü olan, kanıtı olan küçük notlar.
+function phaseDefault(phase){
+  const normal = { id:'normal', label:'Normal gün', advice:'Programı olduğu gibi yap.' };
+  if(!phase || phase.hormonal) return { day:normal, notes:[] };
+  const notes = {
+    menstrual: [{ text:'Programına devam et. Antrenman regl ağrısını azaltabilir. Ağrın güçlüyse sabah kaydını doldur, program hafifletilir.', src:'pain' },
+                { text:'Bu günlerde performansta küçük bir düşüş olabilir ama herkeste görülmez; kendini iyi hissediyorsan normal çalış.', src:'early' }],
+    follicular: [{ text:'Ana harekette kilo artırmayı denemek için iyi bir dönem olabilir.', src:'foll' }],
+    ovulation: [{ text:'Zıplama ve ani yön değiştirme içeren hareketlerden önce ısınmayı atlama.', src:'acl' }],
+    early_luteal: [{ text:'Vücut ısın biraz yüksek: antrenmanda her zamankinden fazla su iç.', src:'temp' }],
+    late_luteal: [{ text:'Vücut ısın biraz yüksek: antrenmanda her zamankinden fazla su iç.', src:'temp' },
+                  { text:'Regl öncesi belirtilerin (yorgunluk, şişkinlik, gerginlik) varsa sabah kaydını doldur, program ona göre ayarlanır.', src:null }],
+    late: []
+  };
+  return { day:normal, notes:notes[phase.id] || [] };
+}
+
 function nutritionTips(phase, checkin){
   const tips = [];
   if(phase && !phase.hormonal && phase.id === 'menstrual') tips.push({ text:'Demirden zengin besinler ekle: kırmızı et, mercimek, nohut, ıspanak; yanına C vitamini (limon, biber) emilimi artırır.', src:'iron' });
@@ -104,7 +128,7 @@ function alerts(state, today){
   return out;
 }
 
-const Core = { avgCycleLength, isIrregular, phaseFor, checkinScore, readiness, dayType, nutritionTips, alerts, PHASE_LABEL, PHASE_PRIOR, SOURCES, daysBetween, fmt };
+const Core = { phaseDefault, avgCycleLength, isIrregular, phaseFor, checkinScore, readiness, dayType, nutritionTips, alerts, PHASE_LABEL, PHASE_PRIOR, SOURCES, daysBetween, fmt };
 root.CycleCore = Core;
 if(typeof module !== 'undefined' && module.exports){ module.exports = Core; return; }
 
@@ -161,29 +185,37 @@ function renderCheckin(state){
       ${chip(!!d.appetite,'İştahım arttı',`Cycle.draft('appetite',${!d.appetite})`)}
       ${chip(!!d.periodToday,'Regl bugün başladı',`Cycle.draft('periodToday',${!d.periodToday})`)}
     </div>
-    <button class="btn btn-sm" style="width:100%;margin-top:12px" onclick="Cycle.saveCheckin()">Kaydet</button>`);
+    <div style="display:flex;gap:8px;margin-top:12px">
+      <button class="btn btn-sm" style="flex:1" onclick="Cycle.saveCheckin()">Kaydet</button>
+      <button class="btn btn-outline btn-sm" onclick="Cycle.cancel()">Vazgeç</button>
+    </div>`);
 }
 
 function renderResult(state, c){
   const t = todayKey();
   const ph = phaseFor(state, t);
-  const score = readiness(c, ph);
-  const dt = dayType(score);
+  const def = phaseDefault(ph);
+  const score = c ? readiness(c, ph) : null;
+  const dt = c ? dayType(score) : def.day;
+  const changed = c && dt.id !== def.day.id;
   const al = alerts(state, t);
   const tips = nutritionTips(ph, c);
   const phaseTxt = ph ? (ph.hormonal ? 'Hormonal yöntem: evre hesaba katılmıyor' : `${PHASE_LABEL[ph.id]} · döngünün ${ph.day}. günü${ph.lowConfidence?' (tahmin güveni düşük)':''}`) : '';
-  return card(`${head('Bugün · enerjine göre', `${dt.label} · ${score}/100`)}
+  return card(`${head(c ? 'Bugün · sabah kaydına göre' : 'Bugün · döngüne göre', c ? `${dt.label} · ${score}/100` : dt.label)}
     <div style="font-size:12px;color:var(--muted)">${esc(phaseTxt)}</div>
+    ${changed ? `<div style="font-size:12px;margin-top:6px;color:var(--acc)">Döngüne göre öneri "${esc(def.day.label)}" idi; sabah kaydına göre güncellendi.</div>` : ''}
     ${al.map(a=>`<div style="margin-top:10px;padding:10px;border-radius:10px;background:${a.level==='warn'?'rgba(239,68,68,.12)':'var(--surface2)'};font-size:13px;line-height:1.45">${esc(a.text)}${srcLine(a.src)}</div>`).join('')}
     <div style="margin-top:12px;font-size:14px;line-height:1.5"><b>Antrenman:</b> ${esc(dt.advice)}${dt.id==='light'?srcLine('rir'):''}</div>
-    ${dt.id!=='recovery'?`<div style="font-size:12px;color:var(--muted);margin-top:4px">Isınınca kendini iyi hissedersen normal programa geçebilirsin.</div>`:''}
+    ${def.notes.map(n=>`<div style="font-size:13px;line-height:1.5;margin-top:6px">• ${esc(n.text)}${srcLine(n.src)}</div>`).join('')}
+    ${c && dt.id!=='normal' && dt.id!=='strong'?`<div style="font-size:12px;color:var(--muted);margin-top:4px">Isınınca kendini iyi hissedersen normal programa geçebilirsin.</div>`:''}
+    ${!c?`<button class="btn btn-outline btn-sm" style="width:100%;margin-top:10px" onclick="Cycle.redo()">Bugün nasılsın? Sabah kaydı (isteğe bağlı)</button>`:''}
     <div style="margin-top:12px;font-size:14px"><b>Beslenme</b></div>
     ${tips.map(x=>`<div style="font-size:13px;line-height:1.5;margin-top:4px">• ${esc(x.text)}${srcLine(x.src)}</div>`).join('')}
     <details style="margin-top:12px;font-size:12px;color:var(--muted)"><summary style="cursor:pointer">Bu öneri nasıl hesaplanıyor?</summary>
-      <div style="margin-top:6px;line-height:1.5">Puanın %75'i sabah kaydından (enerji, uyku, ruh hali, ağrı), %25'i döngü evresinden gelir. Hormonal yöntem kullanıyorsan ya da döngün düzensizse yalnız sabah kaydı kullanılır.</div>
+      <div style="margin-top:6px;line-height:1.5">Varsayılan öneri döngü evrene göre. Araştırmalar evreye göre antrenmanı azaltmayı desteklemediği için varsayılan her evrede normal program; evreye özgü notlar kanıtı olan konularda. Sabah kaydını doldurursan öneri o günkü hissine göre değişir: puanın %75'i sabah kaydından, %25'i evreden gelir. Hormonal yöntem ya da düzensiz döngüde yalnız sabah kaydı kullanılır.</div>
       ${srcLine('phase')}${srcLine('early')}</details>
     <div style="display:flex;gap:8px;margin-top:12px">
-      <button class="btn btn-outline btn-sm" style="flex:1" onclick="Cycle.redo()">Kaydı düzelt</button>
+      ${c?`<button class="btn btn-outline btn-sm" style="flex:1" onclick="Cycle.redo()">Kaydı düzelt</button>`:''}
       <button class="btn btn-outline btn-sm" style="flex:1" onclick="Cycle.markPeriod()">Regl bugün başladı</button>
     </div>
     <button onclick="Cycle.erase()" style="background:none;border:none;color:var(--muted);font-size:12px;margin-top:10px;cursor:pointer;text-decoration:underline">Döngü verilerimi sil ve kapat</button>`);
@@ -203,7 +235,7 @@ function render(){
     el.innerHTML = renderSetup(); return;
   }
   const c = state.checkins && state.checkins[todayKey()];
-  el.innerHTML = (!c || ui.editing) ? renderCheckin(state) : renderResult(state, c);
+  el.innerHTML = ui.editing ? renderCheckin(state) : renderResult(state, c || null);
 }
 
 const Cycle = {
@@ -237,6 +269,7 @@ const Cycle = {
     const p = profile(); const s = p && load(p.id);
     ui.draft = Object.assign({}, s && s.checkins && s.checkins[todayKey()]); ui.editing = true; render();
   },
+  cancel(){ ui.editing = false; ui.draft = {}; render(); },
   markPeriod(){
     const p = profile(); const s = p && load(p.id); if(!s) return;
     const t = todayKey();
